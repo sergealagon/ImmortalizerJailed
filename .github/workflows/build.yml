@@ -20,7 +20,7 @@ jobs:
       - name: Install iOS SDK
         run: |
           git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
-          cp -a /tmp/sdks/iPhoneOS14.5.sdk $THEOS/sdks/
+          cp -a /tmp/sdks/iPhoneOS16.5.sdk $THEOS/sdks/
 
       - name: Build Dylib
         run: |
@@ -31,5 +31,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ImmortalizerJailed-Dylib
-          # This grabs the raw compiled .dylib before it gets packaged into a .deb
-          path: .theos/obj/**/*.dylib
+          # The final linked dylib plus the Info.plist patch helper.
+          path: |
+            .theos/obj/ZImmortalizerJailed.dylib
+            tools/patch-ipa.sh

@@ -65,6 +65,7 @@ typedef NS_ENUM(NSInteger, IMStrategy) {
 @property (nonatomic, assign) BOOL silentAudioRunning;
 @property (nonatomic, copy, nullable) NSString *audioCategory;
 @property (nonatomic, assign) BOOL pictureInPictureRunning;
+@property (nonatomic, assign) BOOL pictureInPicturePossible;
 @property (nonatomic, assign) BOOL locationRunning;
 @property (nonatomic, assign) BOOL bluetoothRunning;
 @property (nonatomic, assign) BOOL backgroundTaskRunning;

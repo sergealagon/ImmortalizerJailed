@@ -70,7 +70,8 @@ the dylib.
 
 - **Immortalize** — the main switch.
 - **Keepalive strategy** — `Auto`, `App audio`, `Silent audio`,
-  `Picture in Picture`, `Location`, `Bluetooth`.
+  `Picture in Picture`, `Location`, `Bluetooth`. A dimmed strategy can still be
+  tapped; it explains what the IPA is missing.
 - **Aggressive lifecycle suppression** — on by default. Turn it off if an app
   loses state when backgrounded.
 - **Diagnostics** — hook status, environment, audio state, and a recent log.
@@ -82,7 +83,7 @@ the dylib.
 | Auto | — | Picks the best available option |
 | App audio | `audio` mode | The app already plays audio; no silent engine is added |
 | Silent audio | `audio` mode | One `AVAudioEngine` with a zero-filled source node |
-| Picture in Picture | `audio` mode, iOS 15+ | Visible PiP window; opt-in |
+| Picture in Picture | `audio` mode, iOS 15+ | Visible PiP window; opt-in. Armed while foreground, starts when you leave the app |
 | Location | `location` mode + Always usage string | Low-power updates; opt-in, battery cost |
 | Bluetooth | `bluetooth-central` mode + usage string | Low-power scan; opt-in, battery cost |
 | Background task | — | Time-limited fallback, not indefinite |
@@ -132,7 +133,7 @@ injection expects.
 | App still suspends after a few minutes | Confirm `Silent engine: Running`; check for an audio interruption in the log. Some apps stop their own audio after the 5 s pause shield; try `Silent audio` instead of `App audio`. |
 | App loses state when backgrounded | Turn off **Aggressive lifecycle suppression**. |
 | Notifications do not appear while backgrounded | Ensure the app sets a `UNUserNotificationCenter` delegate and that Immortalizer is enabled. The hook is installed before launch. |
-| PiP never appears | PiP needs iOS 15+, the `audio` background mode, and a foreground start. Try another strategy. |
+| PiP never appears | PiP needs iOS 15+, the `audio` background mode, and is armed while the app is in the foreground. Select **Picture in Picture**, then leave the app. Diagnostics should show `PiP possible: Yes` before you background. If it stays `No`, try another strategy. |
 | Location/Bluetooth row is dimmed | The IPA does not declare the matching background mode or usage string. Re-patch with `--location` / `--bluetooth`. Location also needs an Always usage description. |
 | Orb does not appear | The app may create its window late. Wait a few seconds, or reopen the app. Check the log for `orb attached to scene`. |
 

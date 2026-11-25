@@ -5,6 +5,10 @@
 //  Visible Picture-in-Picture keepalive for apps that need to keep rendering.
 //  iOS 15+ uses the video-call PiP API; iOS 14 is reported unavailable.
 //
+//  PiP is armed while the app is in the foreground. iOS only allows the
+//  controller to start during the foreground -> background transition, so the
+//  source view and controller are built ahead of time and kept alive.
+//
 
 #import "IMPiPKeepAlive.h"
 #import "IMState.h"
@@ -19,17 +23,59 @@
 @property (nonatomic, strong, nullable) UIView *contentView;
 @property (nonatomic, strong, nullable) UIImageView *snapshotView;
 @property (nonatomic, strong, nullable) AVPictureInPictureController *controller;
+// Kept as id so the class loads on iOS 14 without availability warnings.
+@property (nonatomic, strong, nullable) id contentSource;
+@property (nonatomic, strong, nullable) id contentViewController;
 @property (nonatomic, strong, nullable) NSTimer *snapshotTimer;
+@property (nonatomic, strong, nullable) NSTimer *startTimer;
 @property (nonatomic, assign) BOOL shouldRun;
 @property (nonatomic, assign) BOOL starting;
+@property (nonatomic, assign) BOOL observingPossible;
 @property (nonatomic, assign) NSInteger startAttempts;
+@property (nonatomic, assign) NSInteger failureCount;
 @property (nonatomic, assign, readwrite) BOOL unavailableThisSession;
 @end
 
 @implementation IMPiPKeepAlive
 
+- (void)dealloc {
+    [self stopObservingPossible];
+}
+
 - (BOOL)running {
     return self.controller.isPictureInPictureActive;
+}
+
+#pragma mark - Preparation
+
+- (BOOL)canPrepare {
+    IMState *state = IMState.shared;
+    if (!state.enabled) return NO;
+    if (!state.pipEnabled) return NO;
+    if (!state.hasAudioMode) return NO;
+    if (!state.pipAvailable) return NO;
+    if (self.unavailableThisSession) return NO;
+    return YES;
+}
+
+- (void)prepare {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self prepare];
+        });
+        return;
+    }
+
+    if (![self canPrepare]) return;
+
+    if (@available(iOS 15.0, *)) {
+        if (![AVPictureInPictureController isPictureInPictureSupported]) return;
+        [self buildSourceViewIfNeeded];
+        [self buildControllerIfNeeded];
+        [self startObservingPossible];
+        IMState.shared.pictureInPicturePossible = self.controller.isPictureInPicturePossible;
+        IMLog(@"PiP armed (possible=%d)", self.controller.isPictureInPicturePossible);
+    }
 }
 
 - (BOOL)start {
@@ -61,22 +107,20 @@
         }
 
         self.shouldRun = YES;
+        [self prepare];
+
         if (self.controller.isPictureInPictureActive) return YES;
         if (self.starting) return YES;
-        [self buildSourceViewIfNeeded];
-        [self buildControllerIfNeeded];
 
         if (!self.controller) {
             state.lastError = @"Picture in Picture could not be prepared.";
             IMLog(@"PiP unavailable: controller could not be built");
             return NO;
         }
-        if (self.startAttempts >= 3 && !self.controller.isPictureInPictureActive) {
-            IMLog(@"PiP retry limit reached");
-            return NO;
-        }
 
-        [self startPictureInPicture];
+        // The controller can report not-possible for a moment while the source
+        // view settles. Poll instead of burning retries.
+        [self attemptStart];
         return YES;
     }
 
@@ -96,6 +140,9 @@
     self.shouldRun = NO;
     self.starting = NO;
     self.startAttempts = 0;
+    self.failureCount = 0;
+    [self.startTimer invalidate];
+    self.startTimer = nil;
     [self.snapshotTimer invalidate];
     self.snapshotTimer = nil;
 
@@ -105,22 +152,75 @@
         }
     }
 
+    [IMState shared].pictureInPictureRunning = NO;
+
+    // Keep the controller armed while PiP is still the chosen strategy so the
+    // next background transition can start instantly. Tear it down otherwise.
+    IMState *state = IMState.shared;
+    BOOL keepArmed = state.enabled && state.pipEnabled &&
+                     state.preferredStrategy == IMStrategyPiP &&
+                     !self.unavailableThisSession;
+    if (!keepArmed) {
+        [self teardown];
+    }
+}
+
+- (void)teardown {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self teardown];
+        });
+        return;
+    }
+
+    self.shouldRun = NO;
+    self.starting = NO;
+    self.startAttempts = 0;
+    self.failureCount = 0;
+    [self.startTimer invalidate];
+    self.startTimer = nil;
+    [self.snapshotTimer invalidate];
+    self.snapshotTimer = nil;
+    [self stopObservingPossible];
+
+    if (@available(iOS 15.0, *)) {
+        if (self.controller.isPictureInPictureActive) {
+            [self.controller stopPictureInPicture];
+        }
+    }
+
     self.controller = nil;
+    self.contentSource = nil;
+    self.contentViewController = nil;
     [self.sourceView removeFromSuperview];
     self.sourceView = nil;
     self.contentView = nil;
     self.snapshotView = nil;
     [IMState shared].pictureInPictureRunning = NO;
+    [IMState shared].pictureInPicturePossible = NO;
 }
 
 - (void)resetAvailability {
     self.unavailableThisSession = NO;
     self.starting = NO;
     self.startAttempts = 0;
+    self.failureCount = 0;
+    [self.startTimer invalidate];
+    self.startTimer = nil;
 }
 
+#pragma mark - Views
+
 - (void)buildSourceViewIfNeeded {
-    if (self.sourceView) return;
+    if (self.sourceView) {
+        if (!self.sourceView.window) {
+            // The window was replaced (scene reconnect); re-home the view.
+            [self.sourceView removeFromSuperview];
+            self.sourceView = nil;
+        } else {
+            return;
+        }
+    }
 
     UIWindow *window = IMKeyWindow();
     if (!window) {
@@ -128,12 +228,32 @@
         return;
     }
 
-    UIView *source = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 2, 2)];
+    // AVKit wants an inline, on-screen source view. It is also the view the
+    // system shrinks into the floating window, so match the content size.
+    UIView *host = window.rootViewController.view ?: window;
+    if (host.bounds.size.width < 2 || host.bounds.size.height < 2) {
+        IMLog(@"PiP source view host has no size yet");
+        return;
+    }
+
+    CGSize size = CGSizeMake(160, 90);
+    CGRect frame = CGRectMake((host.bounds.size.width - size.width) / 2.0,
+                              (host.bounds.size.height - size.height) / 2.0,
+                              size.width, size.height);
+    UIView *source = [[UIView alloc] initWithFrame:frame];
     source.backgroundColor = UIColor.clearColor;
-    source.alpha = 0.02;
+    source.opaque = NO;
+    source.alpha = 1.0;
+    source.hidden = NO;
     source.userInteractionEnabled = NO;
-    [window addSubview:source];
+    source.clipsToBounds = YES;
+    source.layer.cornerRadius = 18;
+    source.layer.cornerCurve = kCACornerCurveContinuous;
+    source.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
+                              UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+    [host addSubview:source];
     self.sourceView = source;
+    IMLog(@"PiP source view added to %@ (%.0fx%.0f)", NSStringFromClass(host.class), size.width, size.height);
 }
 
 - (void)buildControllerIfNeeded {
@@ -151,7 +271,7 @@
         snapshot.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [content addSubview:snapshot];
 
-        UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(12, 12, 220, 20)];
+        UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(12, 12, 260, 20)];
         label.text = [NSString stringWithFormat:@"%@ • Immortalized", IMState.shared.appName];
         label.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
         label.textColor = UIColor.whiteColor;
@@ -164,8 +284,15 @@
         AVPictureInPictureVideoCallViewController *viewController =
             [[AVPictureInPictureVideoCallViewController alloc] init];
         viewController.preferredContentSize = CGSizeMake(320, 180);
-        content.frame = viewController.view.bounds;
+        viewController.view.backgroundColor = UIColor.blackColor;
+        content.translatesAutoresizingMaskIntoConstraints = NO;
         [viewController.view addSubview:content];
+        [NSLayoutConstraint activateConstraints:@[
+            [content.leadingAnchor constraintEqualToAnchor:viewController.view.leadingAnchor],
+            [content.trailingAnchor constraintEqualToAnchor:viewController.view.trailingAnchor],
+            [content.topAnchor constraintEqualToAnchor:viewController.view.topAnchor],
+            [content.bottomAnchor constraintEqualToAnchor:viewController.view.bottomAnchor],
+        ]];
 
         AVPictureInPictureControllerContentSource *source =
             [[AVPictureInPictureControllerContentSource alloc]
@@ -178,32 +305,91 @@
         if ([controller respondsToSelector:@selector(setCanStartPictureInPictureAutomaticallyFromInline:)]) {
             controller.canStartPictureInPictureAutomaticallyFromInline = YES;
         }
+
+        self.contentViewController = viewController;
+        self.contentSource = source;
         self.controller = controller;
         IMLog(@"PiP controller built");
     }
 }
 
-- (void)startPictureInPicture {
+#pragma mark - Start attempts
+
+- (void)attemptStart {
+    if (!self.shouldRun) return;
     if (!self.controller) return;
     if (self.controller.isPictureInPictureActive) return;
     if (self.starting) return;
+
     if (!self.controller.isPictureInPicturePossible) {
-        IMLog(@"PiP not possible yet (attempt %ld)", (long)self.startAttempts);
+        [self scheduleStartRetry];
+        return;
     }
+
     self.starting = YES;
-    self.startAttempts += 1;
+    IMLog(@"PiP starting (attempt %ld)", (long)self.startAttempts);
     [self.controller startPictureInPicture];
     [self startSnapshotTimer];
 
     __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) self = weakSelf;
         if (!self || !self.starting) return;
         if (self.controller.isPictureInPictureActive) return;
-        self.starting = NO;
         IMLog(@"PiP start timed out");
+        [self handleStartFailure:nil];
     });
 }
+
+- (void)scheduleStartRetry {
+    if (self.startTimer) return;
+
+    if (self.startAttempts >= 40) {
+        IMLog(@"PiP never became possible");
+        [self handleStartFailure:nil];
+        return;
+    }
+
+    self.startAttempts += 1;
+    __weak typeof(self) weakSelf = self;
+    self.startTimer = [NSTimer scheduledTimerWithTimeInterval:0.15 repeats:NO block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        self.startTimer = nil;
+        [self attemptStart];
+    }];
+}
+
+- (void)handleStartFailure:(nullable NSError *)error {
+    self.starting = NO;
+    self.startAttempts = 0;
+    [self.startTimer invalidate];
+    self.startTimer = nil;
+    [IMState shared].pictureInPictureRunning = NO;
+
+    self.failureCount += 1;
+    if (error) {
+        IMLog(@"PiP failed to start: %@", error.localizedDescription);
+        [IMState shared].lastError = [NSString stringWithFormat:@"PiP: %@", error.localizedDescription];
+    }
+
+    if (self.shouldRun && self.failureCount < 3) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self attemptStart];
+        });
+        return;
+    }
+
+    // Give up on PiP for this background session so IMKeepAlive can move down
+    // the fallback ladder instead of retrying a strategy that cannot start.
+    self.unavailableThisSession = YES;
+    self.shouldRun = NO;
+    [self teardown];
+    if (!error) [IMState shared].lastError = @"Picture in Picture could not start.";
+    [[IMKeepAlive shared] reevaluate];
+}
+
+#pragma mark - Snapshot
 
 - (void)startSnapshotTimer {
     [self.snapshotTimer invalidate];
@@ -228,12 +414,56 @@
     if (image) self.snapshotView.image = image;
 }
 
+#pragma mark - KVO
+
+- (void)startObservingPossible {
+    if (self.observingPossible || !self.controller) return;
+    @try {
+        [self.controller addObserver:self
+                          forKeyPath:@"pictureInPicturePossible"
+                             options:NSKeyValueObservingOptionNew
+                             context:NULL];
+        self.observingPossible = YES;
+    } @catch (__unused NSException *exception) {
+        IMLog(@"PiP possible KVO unavailable");
+    }
+}
+
+- (void)stopObservingPossible {
+    if (!self.observingPossible || !self.controller) {
+        self.observingPossible = NO;
+        return;
+    }
+    @try {
+        [self.controller removeObserver:self forKeyPath:@"pictureInPicturePossible"];
+    } @catch (__unused NSException *exception) {
+    }
+    self.observingPossible = NO;
+}
+
+- (void)observeValueForKeyPath:(NSString *)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary<NSKeyValueChangeKey, id> *)change
+                       context:(void *)context {
+    if ([keyPath isEqualToString:@"pictureInPicturePossible"]) {
+        IMState *state = IMState.shared;
+        state.pictureInPicturePossible = self.controller.isPictureInPicturePossible;
+        IMLog(@"PiP possible = %d", state.pictureInPicturePossible);
+        return;
+    }
+    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+}
+
 #pragma mark - AVPictureInPictureControllerDelegate
 
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
     IMLog(@"PiP started");
+    self.shouldRun = YES;
     self.starting = NO;
     self.startAttempts = 0;
+    self.failureCount = 0;
+    [self.startTimer invalidate];
+    self.startTimer = nil;
     [IMState shared].pictureInPictureRunning = YES;
     [IMState shared].lastError = nil;
 }
@@ -253,23 +483,12 @@
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController
     failedToStartPictureInPictureWithError:(NSError *)error {
-    IMLog(@"PiP failed to start: %@", error.localizedDescription);
-    self.starting = NO;
-    [IMState shared].pictureInPictureRunning = NO;
-
-    if (self.shouldRun && self.startAttempts < 3) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self startPictureInPicture];
-        });
+    // A timeout may already have handled this attempt.
+    if (!self.starting) {
+        IMLog(@"PiP late failure ignored: %@", error.localizedDescription);
         return;
     }
-
-    // Give up on PiP for this background session so IMKeepAlive can move down
-    // the fallback ladder instead of retrying a strategy that cannot start.
-    self.unavailableThisSession = YES;
-    [self stop];
-    [IMState shared].lastError = [NSString stringWithFormat:@"PiP: %@", error.localizedDescription];
-    [[IMKeepAlive shared] reevaluate];
+    [self handleStartFailure:error];
 }
 
 @end

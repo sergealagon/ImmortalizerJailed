@@ -23,6 +23,7 @@
 @property (nonatomic, assign, readwrite) IMStrategy activeStrategy;
 @property (nonatomic, assign) IMStrategy lastPreferredStrategy;
 @property (nonatomic, strong) NSMutableSet<NSNumber *> *failedStrategies;
+- (void)preparePiPIfNeeded;
 @end
 
 @implementation IMKeepAlive
@@ -52,6 +53,17 @@
                                                  selector:@selector(stateChanged:)
                                                      name:IMStateDidChangeNotification
                                                    object:nil];
+
+        // The key window may not exist yet at constructor time. Arm PiP once
+        // the app has finished launching, with a couple of late retries for
+        // slow launches.
+        for (NSNumber *delay in @[@1.0, @3.0, @6.0]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                         (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                [self preparePiPIfNeeded];
+            });
+        }
     }
     return self;
 }
@@ -85,10 +97,16 @@
         [self.failedStrategies removeAllObjects];
         [self.pip resetAvailability];
         [self stopAll];
+        if (state.preferredStrategy == IMStrategyPiP) {
+            [self.pip prepare];
+        } else {
+            [self.pip teardown];
+        }
     }
 
     if (!state.enabled) {
         [self stopAll];
+        [self.pip teardown];
         [state setActiveStrategyValue:IMStrategyNone];
         return;
     }
@@ -142,6 +160,7 @@
     [self.pip resetAvailability];
     [IMState shared].lastError = nil;
     [[IMState shared] setActiveStrategyValue:IMStrategyNone];
+    [self preparePiPIfNeeded];
 }
 
 - (void)stopAll {
@@ -362,7 +381,16 @@
         [IMLocationKeepAlive requestPermission];
     } else if (strategy == IMStrategyBluetooth) {
         [IMBluetoothKeepAlive requestPermission];
+    } else if (strategy == IMStrategyPiP) {
+        [self.pip prepare];
     }
+}
+
+- (void)preparePiPIfNeeded {
+    IMState *state = IMState.shared;
+    if (!state.enabled) return;
+    if (state.preferredStrategy != IMStrategyPiP) return;
+    [self.pip prepare];
 }
 
 @end

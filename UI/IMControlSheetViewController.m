@@ -33,6 +33,7 @@
     self.scrollView = [[UIScrollView alloc] initWithFrame:CGRectZero];
     self.scrollView.translatesAutoresizingMaskIntoConstraints = NO;
     self.scrollView.alwaysBounceVertical = YES;
+    self.scrollView.delaysContentTouches = NO;
     [self.view addSubview:self.scrollView];
 
     self.stackView = [[UIStackView alloc] initWithFrame:CGRectZero];
@@ -288,6 +289,8 @@
     control.translatesAutoresizingMaskIntoConstraints = NO;
     [control addSubview:row];
     row.translatesAutoresizingMaskIntoConstraints = NO;
+    // Same hit-testing rule as the strategy rows: let the control own touches.
+    row.userInteractionEnabled = NO;
     [NSLayoutConstraint activateConstraints:@[
         [row.leadingAnchor constraintEqualToAnchor:control.leadingAnchor],
         [row.trailingAnchor constraintEqualToAnchor:control.trailingAnchor],
@@ -356,7 +359,8 @@
     UIControl *control = [[UIControl alloc] initWithFrame:CGRectZero];
     control.translatesAutoresizingMaskIntoConstraints = NO;
     control.tag = strategy;
-    control.enabled = available;
+    // Keep the row tappable even when unavailable so tapping can explain why.
+    control.enabled = YES;
     control.alpha = available ? 1.0 : 0.45;
     control.isAccessibilityElement = YES;
     control.accessibilityTraits = selected ? (UIAccessibilityTraitButton | UIAccessibilityTraitSelected) : UIAccessibilityTraitButton;
@@ -364,6 +368,9 @@
     control.accessibilityValue = subtitle;
     [control addSubview:row];
     row.translatesAutoresizingMaskIntoConstraints = NO;
+    // The row stack must not win hit-testing, otherwise most taps land on a
+    // label/stack view and the control never receives its touch-up event.
+    row.userInteractionEnabled = NO;
     [NSLayoutConstraint activateConstraints:@[
         [row.leadingAnchor constraintEqualToAnchor:control.leadingAnchor],
         [row.trailingAnchor constraintEqualToAnchor:control.trailingAnchor],
@@ -398,6 +405,35 @@
 }
 
 #pragma mark - Subtitles
+
+- (BOOL)strategyAvailable:(IMStrategy)strategy state:(IMState *)state {
+    switch (strategy) {
+        case IMStrategyAuto: return YES;
+        case IMStrategyAppAudio:
+        case IMStrategySilentAudio: return state.hasAudioMode;
+        case IMStrategyPiP: return state.pipAvailable && state.hasAudioMode;
+        case IMStrategyLocation: return state.hasLocationMode && state.locationUsageDeclared;
+        case IMStrategyBluetooth: return state.hasBluetoothMode && state.bluetoothUsageDeclared;
+        case IMStrategyBackgroundTask: return YES;
+        case IMStrategyNone: return NO;
+    }
+    return NO;
+}
+
+- (NSString *)subtitleForStrategy:(IMStrategy)strategy state:(IMState *)state {
+    switch (strategy) {
+        case IMStrategyAuto: return @"Choose automatically";
+        case IMStrategyAppAudio: return @"The app already plays audio; leave it alone";
+        case IMStrategySilentAudio:
+            return state.hasAudioMode ? @"One silent audio engine" : @"Needs UIBackgroundModes = audio";
+        case IMStrategyPiP: return [self pipSubtitleForState:state];
+        case IMStrategyLocation: return [self locationSubtitleForState:state];
+        case IMStrategyBluetooth: return [self bluetoothSubtitleForState:state];
+        case IMStrategyBackgroundTask: return @"Time-limited fallback";
+        case IMStrategyNone: return @"";
+    }
+    return @"";
+}
 
 - (NSString *)pipSubtitleForState:(IMState *)state {
     if (!state.pipAvailable) return @"Not supported on this device";
@@ -446,6 +482,18 @@
     IMStrategy strategy = (IMStrategy)sender.tag;
     IMState *state = IMState.shared;
 
+    if (![self strategyAvailable:strategy state:state]) {
+        [IMStatusCapsuleView showInView:self.view
+                                  title:@"Not available"
+                               subtitle:[self subtitleForStrategy:strategy state:state]
+                                   icon:@"exclamationmark.triangle.fill"
+                                  style:IMStatusStyleWarning
+                            actionTitle:nil
+                                 action:nil
+                               duration:3.2];
+        return;
+    }
+
     switch (strategy) {
         case IMStrategyPiP:
             [state setPipEnabled:YES];
@@ -465,6 +513,18 @@
     [state setPreferredStrategy:strategy];
     [IMKeepAlive.shared reevaluate];
     [self reloadContent];
+
+    if (strategy == IMStrategyPiP && state.pipEnabled) {
+        BOOL armed = state.enabled;
+        [IMStatusCapsuleView showInView:self.view
+                                  title:(armed ? @"Picture in Picture armed" : @"Picture in Picture selected")
+                               subtitle:(armed ? @"It starts when you leave the app." : @"Turn on Immortalize to use it.")
+                                   icon:@"pip.fill"
+                                  style:IMStatusStyleInfo
+                            actionTitle:nil
+                                 action:nil
+                               duration:2.8];
+    }
 }
 
 - (void)diagnosticsTapped {

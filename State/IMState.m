@@ -63,6 +63,7 @@ static NSString * const kIMKeyBluetooth = @"IMBluetoothEnabled";
             ?: @"App";
         _bundleIdentifier = [bundle bundleIdentifier] ?: @"unknown";
         _activeStrategy = IMStrategyNone;
+        _pictureInPicturePossible = NO;
         [self reloadPrefs];
     }
     return self;
@@ -85,6 +86,13 @@ static NSString * const kIMKeyBluetooth = @"IMBluetoothEnabled";
     _pipEnabled = [defaults boolForKey:kIMKeyPiP];
     _locationEnabled = [defaults boolForKey:kIMKeyLocation];
     _bluetoothEnabled = [defaults boolForKey:kIMKeyBluetooth];
+
+    // Keep the per-strategy flags consistent with the saved preference. Older
+    // builds (or a half-written defaults file) could select PiP without setting
+    // its enable flag, which would silently disarm the strategy.
+    if (_preferredStrategy == IMStrategyPiP) _pipEnabled = YES;
+    if (_preferredStrategy == IMStrategyLocation) _locationEnabled = YES;
+    if (_preferredStrategy == IMStrategyBluetooth) _bluetoothEnabled = YES;
 
     [self detectCapabilities];
     [self notifyChanged];

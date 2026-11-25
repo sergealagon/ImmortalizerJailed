@@ -95,6 +95,7 @@
         @{@"key": @"Silent engine", @"value": state.silentAudioRunning ? @"Running" : @"Stopped"},
         @{@"key": @"Interruptions", @"value": [NSString stringWithFormat:@"%ld", (long)state.interruptionCount]},
         @{@"key": @"PiP running", @"value": state.pictureInPictureRunning ? @"Yes" : @"No"},
+        @{@"key": @"PiP possible", @"value": state.pictureInPicturePossible ? @"Yes" : @"No"},
         @{@"key": @"Location running", @"value": state.locationRunning ? @"Yes" : @"No"},
         @{@"key": @"Bluetooth running", @"value": state.bluetoothRunning ? @"Yes" : @"No"},
         @{@"key": @"Background task", @"value": state.backgroundTaskRunning ? @"Active" : @"Inactive"},

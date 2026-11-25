@@ -12,8 +12,16 @@ NS_ASSUME_NONNULL_BEGIN
 /// Set when PiP has exhausted its retries. Keeps the keepalive from picking
 /// the same failing strategy again until the app returns to the foreground.
 @property (nonatomic, readonly) BOOL unavailableThisSession;
+
+/// Builds the source view and controller while the app is still in the
+/// foreground. PiP must be armed before the app backgrounds; creating the
+/// controller during the background transition is usually too late.
+- (void)prepare;
 - (BOOL)start;
 - (void)stop;
+/// Destroys the source view and controller. Called when PiP is no longer the
+/// preferred strategy or the tweak is disabled.
+- (void)teardown;
 - (void)resetAvailability;
 @end
 

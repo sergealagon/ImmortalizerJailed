@@ -74,6 +74,7 @@
         [self buildControllerIfNeeded];
         [self startObservingPossible];
         IMState.shared.pictureInPicturePossible = self.controller.isPictureInPicturePossible;
+        [self captureSnapshot];
         IMLog(@"PiP armed (possible=%d)", self.controller.isPictureInPicturePossible);
     }
 }
@@ -120,6 +121,7 @@
 
         // The controller can report not-possible for a moment while the source
         // view settles. Poll instead of burning retries.
+        [self captureSnapshot];
         [self attemptStart];
         return YES;
     }
@@ -146,6 +148,22 @@
     [self.snapshotTimer invalidate];
     self.snapshotTimer = nil;
 
+    IMState *state = IMState.shared;
+
+    // Never tear down a running window while the app is backgrounded and PiP is
+    // still the chosen strategy. The stop animation returns the window to the
+    // source view (the middle of the screen) and it usually cannot be started
+    // again from the background.
+    BOOL keepRunning = self.controller.isPictureInPictureActive &&
+                       state.enabled &&
+                       state.physicalBackground &&
+                       state.preferredStrategy == IMStrategyPiP;
+    if (keepRunning) {
+        IMLog(@"keeping active PiP while backgrounded");
+        self.shouldRun = YES;
+        return;
+    }
+
     if (@available(iOS 15.0, *)) {
         if (self.controller.isPictureInPictureActive) {
             [self.controller stopPictureInPicture];
@@ -156,7 +174,6 @@
 
     // Keep the controller armed while PiP is still the chosen strategy so the
     // next background transition can start instantly. Tear it down otherwise.
-    IMState *state = IMState.shared;
     BOOL keepArmed = state.enabled && state.pipEnabled &&
                      state.preferredStrategy == IMStrategyPiP &&
                      !self.unavailableThisSession;
@@ -401,8 +418,10 @@
 }
 
 - (void)captureSnapshot {
-    if (!self.shouldRun) return;
     if (!self.snapshotView) return;
+    // Rendering a backgrounded app produces a black frame. Freeze the last
+    // foreground snapshot instead of overwriting it once we leave.
+    if (IMState.shared.physicalBackground) return;
 
     UIWindow *window = IMKeyWindow();
     if (!window || window.bounds.size.width <= 1 || window.bounds.size.height <= 1) return;
@@ -472,12 +491,22 @@
     IMLog(@"PiP stopped");
     [IMState shared].pictureInPictureRunning = NO;
 
-    // If we did not stop it ourselves, the user closed the window. Do not
-    // reopen it automatically, but do move the keepalive down the ladder.
+    // If we did not stop it ourselves, the user closed the window (or tapped it
+    // to return to the app). Do not reopen it automatically: destroy the
+    // controller so `canStartPictureInPictureAutomaticallyFromInline` cannot
+    // restart it during the foreground transition, then re-evaluate.
     if (self.shouldRun) {
         self.shouldRun = NO;
         self.unavailableThisSession = YES;
-        [[IMKeepAlive shared] reevaluate];
+        if (@available(iOS 15.0, *)) {
+            // Disarm immediately so the foreground transition cannot auto-start
+            // the window again before the async teardown runs.
+            self.controller.canStartPictureInPictureAutomaticallyFromInline = NO;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self teardown];
+            [[IMKeepAlive shared] reevaluate];
+        });
     }
 }
 

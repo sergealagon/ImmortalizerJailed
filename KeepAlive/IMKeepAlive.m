@@ -23,6 +23,7 @@
 @property (nonatomic, assign, readwrite) IMStrategy activeStrategy;
 @property (nonatomic, assign) IMStrategy lastPreferredStrategy;
 @property (nonatomic, strong) NSMutableSet<NSNumber *> *failedStrategies;
+- (void)stopAllExcept:(IMStrategy)keep;
 - (void)preparePiPIfNeeded;
 @end
 
@@ -164,23 +165,40 @@
 }
 
 - (void)stopAll {
-    if (self.activeStrategy == IMStrategyNone &&
-        !self.audio.running && !self.pip.running && !self.location.running &&
-        !self.bluetooth.running && !self.backgroundTask.running) {
-        return;
-    }
+    [self stopAllExcept:IMStrategyNone];
+}
 
-    [self.audio stop];
-    [self.pip stop];
-    [self.location stop];
-    [self.bluetooth stop];
-    [self.backgroundTask stop];
-    self.activeStrategy = IMStrategyNone;
-    [IMState shared].silentAudioRunning = NO;
-    [IMState shared].pictureInPictureRunning = NO;
-    [IMState shared].locationRunning = NO;
-    [IMState shared].bluetoothRunning = NO;
-    [IMState shared].backgroundTaskRunning = NO;
+// Stops every strategy except `keep`. Used when applying a strategy so an
+// already-running PiP window (which can auto-start when the app backgrounds
+// before our async reevaluate runs) is adopted instead of being stopped and
+// restarted. Stopping it animates the window back to the source view and can
+// make it impossible to start again while backgrounded.
+- (void)stopAllExcept:(IMStrategy)keep {
+    BOOL keepAudio = (keep == IMStrategyAppAudio ||
+                      keep == IMStrategySilentAudio ||
+                      keep == IMStrategyPiP);
+    if (!keepAudio && self.audio.running) [self.audio stop];
+    if (keep != IMStrategyPiP) {
+        if (self.pip.running) {
+            IMLog(@"stopping PiP (keep=%ld, background=%d)",
+                  (long)keep, IMState.shared.physicalBackground);
+        }
+        [self.pip stop];
+    }
+    if (keep != IMStrategyLocation && self.location.running) [self.location stop];
+    if (keep != IMStrategyBluetooth && self.bluetooth.running) [self.bluetooth stop];
+    if (keep != IMStrategyBackgroundTask && self.backgroundTask.running) [self.backgroundTask stop];
+
+    IMState *state = IMState.shared;
+    if (!keepAudio) state.silentAudioRunning = NO;
+    if (keep != IMStrategyPiP) state.pictureInPictureRunning = NO;
+    if (keep != IMStrategyLocation) state.locationRunning = NO;
+    if (keep != IMStrategyBluetooth) state.bluetoothRunning = NO;
+    if (keep != IMStrategyBackgroundTask) state.backgroundTaskRunning = NO;
+
+    if (keep == IMStrategyNone) {
+        self.activeStrategy = IMStrategyNone;
+    }
 }
 
 - (BOOL)audioUsable {
@@ -294,8 +312,22 @@
         return;
     }
 
-    [self stopAll];
+    // PiP can auto-start as soon as the app backgrounds, before our async
+    // reevaluate runs. Adopt a running strategy instead of stopping and
+    // restarting it; a stop would animate the window away and often prevent it
+    // from starting again while the app is in the background.
+    BOOL alreadyRunning = [self strategyRunning:strategy];
+    [self stopAllExcept:strategy];
     self.activeStrategy = strategy;
+
+    if (alreadyRunning) {
+        IMLog(@"adopting already-running strategy %@", [state strategyName:strategy]);
+        if (strategy == IMStrategyPiP && !self.audio.running) {
+            [self.audio start];
+        }
+        [state setActiveStrategyValue:strategy];
+        return;
+    }
 
     BOOL started = YES;
     switch (strategy) {

@@ -418,6 +418,11 @@
     }
 }
 
+- (void)closePictureInPicture {
+    [self.pip close];
+    [self reevaluate];
+}
+
 - (void)preparePiPIfNeeded {
     IMState *state = IMState.shared;
     if (!state.enabled) return;

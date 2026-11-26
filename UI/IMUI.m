@@ -7,6 +7,17 @@
 
 NSNotificationName const IMSheetDidDismissNotification = @"com.sergy.immortalizerjailed.sheetdismissed";
 
+@implementation IMSheetScrollView
+
+- (BOOL)touchesShouldCancelInContentView:(UIView *)view {
+    // Always hand the gesture to the scroll view once the pan starts. Without
+    // this, touches that begin on the strategy/diagnostics UIControls never
+    // scroll the sheet.
+    return YES;
+}
+
+@end
+
 UIWindow *IMKeyWindow(void) {
     UIApplication *application = UIApplication.sharedApplication;
     if (@available(iOS 15.0, *)) {

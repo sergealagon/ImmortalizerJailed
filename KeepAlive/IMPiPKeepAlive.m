@@ -166,7 +166,28 @@
 
     if (@available(iOS 15.0, *)) {
         if (self.controller.isPictureInPictureActive) {
+            // When the app is coming back to the foreground, disarm auto-start
+            // for the duration of the transition. Otherwise iOS can start the
+            // window again while the app is still becoming active, and it then
+            // floats over the app with a stale snapshot.
+            BOOL returningToForeground = !state.physicalBackground;
+            if (returningToForeground) {
+                self.controller.canStartPictureInPictureAutomaticallyFromInline = NO;
+            }
             [self.controller stopPictureInPicture];
+
+            if (returningToForeground) {
+                __weak typeof(self) weakSelf = self;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    __strong typeof(weakSelf) self = weakSelf;
+                    if (!self.controller) return;
+                    IMState *current = IMState.shared;
+                    if (current.enabled && current.preferredStrategy == IMStrategyPiP) {
+                        self.controller.canStartPictureInPictureAutomaticallyFromInline = YES;
+                    }
+                });
+            }
         }
     }
 
@@ -180,6 +201,37 @@
     if (!keepArmed) {
         [self teardown];
     }
+}
+
+// Closes the window on demand. Unlike -stop this bypasses the "keep an active
+// PiP alive while backgrounded" guard, and marks PiP unavailable for this
+// session so a background re-evaluate cannot immediately reopen it.
+- (void)close {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self close];
+        });
+        return;
+    }
+
+    self.shouldRun = NO;
+    self.unavailableThisSession = YES;
+    self.starting = NO;
+    self.startAttempts = 0;
+    self.failureCount = 0;
+    [self.startTimer invalidate];
+    self.startTimer = nil;
+    [self.snapshotTimer invalidate];
+    self.snapshotTimer = nil;
+
+    if (@available(iOS 15.0, *)) {
+        if (self.controller.isPictureInPictureActive) {
+            [self.controller stopPictureInPicture];
+        }
+    }
+
+    IMLog(@"PiP closed manually");
+    [self teardown];
 }
 
 - (void)teardown {
@@ -419,9 +471,10 @@
 
 - (void)captureSnapshot {
     if (!self.snapshotView) return;
-    // Rendering a backgrounded app produces a black frame. Freeze the last
-    // foreground snapshot instead of overwriting it once we leave.
-    if (IMState.shared.physicalBackground) return;
+    // Rendering a backgrounded (or resigning-active) app produces a black
+    // frame. Freeze the last foreground snapshot instead of overwriting it.
+    IMState *state = IMState.shared;
+    if (state.physicalBackground || state.appInactive) return;
 
     UIWindow *window = IMKeyWindow();
     if (!window || window.bounds.size.width <= 1 || window.bounds.size.height <= 1) return;

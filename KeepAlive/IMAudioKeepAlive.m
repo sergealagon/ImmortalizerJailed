@@ -97,19 +97,32 @@ BOOL IMAudioSessionIsActive(void) {
     AVAudioSession *session = AVAudioSession.sharedInstance;
     NSError *error = nil;
 
-    if (![session setCategory:AVAudioSessionCategoryPlayback
-                         mode:AVAudioSessionModeDefault
-                      options:AVAudioSessionCategoryOptionMixWithOthers
-                        error:&error]) {
-        IMLog(@"audio session category failed: %@", error.localizedDescription);
-    }
+    // If the app is already playing media, its session is active with a
+    // playback category. Reusing it keeps the app's Now Playing metadata (and
+    // therefore the lock-screen player) intact; re-setting the category and
+    // re-activating here is what makes the lock-screen player disappear.
+    NSString *existingCategory = session.category;
+    BOOL reuseAppSession = IMAudioSessionIsActive() &&
+        ([existingCategory isEqualToString:AVAudioSessionCategoryPlayback] ||
+         [existingCategory isEqualToString:AVAudioSessionCategoryPlayAndRecord]);
 
-    error = nil;
-    if (![session setActive:YES error:&error]) {
-        NSString *message = error.localizedDescription ?: @"unknown error";
-        IMLog(@"audio session activation failed: %@", message);
-        [IMState shared].lastError = [NSString stringWithFormat:@"Audio session: %@", message];
-        return NO;
+    if (reuseAppSession) {
+        IMLog(@"reusing the app's active audio session (%@)", existingCategory);
+    } else {
+        if (![session setCategory:AVAudioSessionCategoryPlayback
+                             mode:AVAudioSessionModeDefault
+                          options:AVAudioSessionCategoryOptionMixWithOthers
+                            error:&error]) {
+            IMLog(@"audio session category failed: %@", error.localizedDescription);
+        }
+
+        error = nil;
+        if (![session setActive:YES error:&error]) {
+            NSString *message = error.localizedDescription ?: @"unknown error";
+            IMLog(@"audio session activation failed: %@", message);
+            [IMState shared].lastError = [NSString stringWithFormat:@"Audio session: %@", message];
+            return NO;
+        }
     }
 
     [self teardownEngine];

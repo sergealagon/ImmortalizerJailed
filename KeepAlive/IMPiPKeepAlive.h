@@ -19,6 +19,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)prepare;
 - (BOOL)start;
 - (void)stop;
+/// Closes a running PiP window immediately and tears the controller down. The
+/// video-call PiP window does not deliver touches to its content view, so this
+/// is the only in-app way to close it without returning to the app.
+- (void)close;
 /// Destroys the source view and controller. Called when PiP is no longer the
 /// preferred strategy or the tweak is disabled.
 - (void)teardown;

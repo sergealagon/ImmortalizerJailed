@@ -30,7 +30,7 @@
                                                                                            target:self
                                                                                            action:@selector(doneTapped)];
 
-    self.scrollView = [[UIScrollView alloc] initWithFrame:CGRectZero];
+    self.scrollView = [[IMSheetScrollView alloc] initWithFrame:CGRectZero];
     self.scrollView.translatesAutoresizingMaskIntoConstraints = NO;
     self.scrollView.alwaysBounceVertical = YES;
     self.scrollView.delaysContentTouches = NO;
@@ -234,12 +234,56 @@
                                       available:(state.hasBluetoothMode && state.bluetoothUsageDeclared)
                                           state:state]];
 
+    if (state.pictureInPictureRunning) {
+        [stack addArrangedSubview:[self closePiPRow]];
+    }
+
     UILabel *active = [self labelWithText:[NSString stringWithFormat:@"Active: %@", state.activeStrategyDescription]
                                      font:IMTheme.captionFont
                                     color:IMTheme.secondaryLabel];
     [stack addArrangedSubview:active];
 
     return [self cardWithContent:stack];
+}
+
+- (UIControl *)closePiPRow {
+    UILabel *titleLabel = [self labelWithText:@"Close PiP window" font:IMTheme.bodyFont color:IMTheme.danger];
+    UILabel *subtitleLabel = [self labelWithText:@"You can also tap the window and use its X button."
+                                          font:IMTheme.captionFont
+                                         color:IMTheme.secondaryLabel];
+    subtitleLabel.numberOfLines = 0;
+
+    UIStackView *textStack = [[UIStackView alloc] initWithArrangedSubviews:@[titleLabel, subtitleLabel]];
+    textStack.axis = UILayoutConstraintAxisVertical;
+    textStack.spacing = 2;
+
+    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"xmark.circle.fill"]];
+    icon.tintColor = IMTheme.danger;
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    [icon.widthAnchor constraintEqualToConstant:20].active = YES;
+    [icon.heightAnchor constraintEqualToConstant:20].active = YES;
+
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[textStack, icon]];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 12;
+    row.userInteractionEnabled = NO;
+
+    UIControl *control = [[UIControl alloc] initWithFrame:CGRectZero];
+    control.translatesAutoresizingMaskIntoConstraints = NO;
+    control.isAccessibilityElement = YES;
+    control.accessibilityTraits = UIAccessibilityTraitButton;
+    control.accessibilityLabel = @"Close PiP window";
+    [control addSubview:row];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [row.leadingAnchor constraintEqualToAnchor:control.leadingAnchor],
+        [row.trailingAnchor constraintEqualToAnchor:control.trailingAnchor],
+        [row.topAnchor constraintEqualToAnchor:control.topAnchor constant:8],
+        [row.bottomAnchor constraintEqualToAnchor:control.bottomAnchor constant:-8],
+    ]];
+    [control addTarget:self action:@selector(closePiPTapped) forControlEvents:UIControlEventTouchUpInside];
+    return control;
 }
 
 - (UIView *)suppressionCardForState:(IMState *)state {
@@ -530,6 +574,19 @@
 - (void)diagnosticsTapped {
     IMDiagnosticsSheetViewController *controller = [[IMDiagnosticsSheetViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     [self.navigationController pushViewController:controller animated:YES];
+}
+
+- (void)closePiPTapped {
+    [IMKeepAlive.shared closePictureInPicture];
+    [self reloadContent];
+    [IMStatusCapsuleView showInView:self.view
+                              title:@"PiP closed"
+                           subtitle:@"It will arm again when you leave the app."
+                               icon:@"pip.exit"
+                              style:IMStatusStyleInfo
+                        actionTitle:nil
+                             action:nil
+                           duration:2.4];
 }
 
 - (void)showAudioModeHelp {

@@ -11,7 +11,7 @@
 #import <AVKit/AVKit.h>
 
 NSNotificationName const IMStateDidChangeNotification = @"com.sergy.immortalizerjailed.statechanged";
-NSString * const IMVersionString = @"2.0.0";
+NSString * const IMVersionString = @"2.0.1";
 
 static NSString * const kIMKeyEnabled = @"immortalized";
 static NSString * const kIMKeySuppress = @"IMSuppressLifecycle";

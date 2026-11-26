@@ -15,6 +15,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)handleBackground;
 - (void)handleForeground;
 - (void)prepareStrategy:(IMStrategy)strategy;
+/// Closes a running PiP window and re-evaluates the keepalive.
+- (void)closePictureInPicture;
 @end
 
 NS_ASSUME_NONNULL_END

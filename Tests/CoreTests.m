@@ -151,6 +151,7 @@ int main(void) {
             NSComparisonResult result = NSOrderedDescending;
             Check(!IMCompareVersions(bad, @"4.0.0", &result) && result == NSOrderedDescending, @"reject malformed version");
         }
+        Check([IMLanguageName(IMSelectedLanguage()) isEqualToString:@"Auto"], @"default language is labeled Auto");
         IMSetLanguage(@"de");
         Check([IMLocalized(@"Language") isEqualToString:@"DE_TEST"], @"embedded translation fixture");
         Check([IMLocalized(@"Cancel") isEqualToString:@"Cancel"], @"empty translation falls back to English");

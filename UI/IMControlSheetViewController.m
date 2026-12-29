@@ -115,10 +115,23 @@
     [self.stackView addArrangedSubview:[self preferencesCard]];
     [self.stackView addArrangedSubview:[self diagnosticsCard]];
 
-    UILabel *footer = [self labelWithText:[NSString stringWithFormat:IMLocalized(@"Immortalizer %@  •  %@"), IMVersionString, IMOSVersionString()]
+    UIButton *github = [UIButton buttonWithType:UIButtonTypeSystem];
+    [IMTheme applyCardStyle:github];
+    [github setTitle:@"GitHub" forState:UIControlStateNormal];
+    [github setTitleColor:UIColor.labelColor forState:UIControlStateNormal];
+    github.titleLabel.font = IMTheme.headlineFont;
+    github.titleLabel.adjustsFontForContentSizeCategory = YES;
+    github.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    github.contentEdgeInsets = UIEdgeInsetsMake(14, 16, 14, 16);
+    [github addTarget:self action:@selector(openGitHubTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.stackView addArrangedSubview:github];
+    [github.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+
+    UILabel *footer = [self labelWithText:[NSString stringWithFormat:IMLocalized(@"Immortalizer %@ © Sergy  •  %@"), IMVersionString, IMOSVersionString()]
                                      font:IMTheme.captionFont
                                     color:UIColor.tertiaryLabelColor];
     footer.textAlignment = NSTextAlignmentCenter;
+    footer.numberOfLines = 0;
     [self.stackView addArrangedSubview:footer];
 }
 
@@ -201,7 +214,7 @@
 }
 
 - (UIView *)strategyCardForState:(IMState *)state {
-    UILabel *title = [self labelWithText:IMLocalized(@"Keepalive strategy") font:IMTheme.headlineFont color:UIColor.labelColor];
+    UILabel *title = [self labelWithText:IMLocalized(@"Mode") font:IMTheme.headlineFont color:UIColor.labelColor];
     UILabel *subtitle = [self labelWithText:IMLocalized(@"Auto picks the best option this app supports.")
                                        font:IMTheme.captionFont
                                       color:IMTheme.secondaryLabel];
@@ -218,7 +231,7 @@
                                           state:state]];
     [stack addArrangedSubview:[self strategyRow:IMStrategyAppAudio
                                           title:IMLocalized(@"App audio")
-                                       subtitle:IMLocalized(@"Uses the app’s active playback session; falls back if inactive")
+                                       subtitle:[self subtitleForStrategy:IMStrategyAppAudio state:state]
                                       available:state.hasAudioMode
                                           state:state]];
     [stack addArrangedSubview:[self strategyRow:IMStrategySilentAudio
@@ -404,6 +417,11 @@
 - (void)checkUpdatesTapped { [IMUpdateChecker.shared checkManually]; }
 - (void)openReleaseTapped { [UIApplication.sharedApplication openURL:IMUpdateChecker.shared.releaseURL options:@{} completionHandler:nil]; }
 
+- (void)openGitHubTapped {
+    NSURL *url = [NSURL URLWithString:@"https://github.com/sergealagon/ImmortalizerJailed"];
+    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+}
+
 - (UIView *)warningCard {
     UILabel *title = [self labelWithText:IMLocalized(@"Background audio mode missing")
                                    font:IMTheme.headlineFont
@@ -524,7 +542,7 @@
 - (NSString *)subtitleForStrategy:(IMStrategy)strategy state:(IMState *)state {
     switch (strategy) {
         case IMStrategyAuto: return IMLocalized(@"Choose automatically");
-        case IMStrategyAppAudio: return IMLocalized(@"Uses the app’s active playback session; falls back if inactive");
+        case IMStrategyAppAudio: return IMLocalized(@"Uses app's own playback, which falls back automatically when inactive");
         case IMStrategySilentAudio:
             return state.hasAudioMode ? IMLocalized(@"One silent audio engine") : IMLocalized(@"Needs UIBackgroundModes = audio");
         case IMStrategyPiP: return [self pipSubtitleForState:state];
@@ -555,7 +573,7 @@
     [IMKeepAlive.shared reevaluate];
 
     if (sender.on) {
-        NSString *subtitle = state.hasAudioMode ? IMLocalized(@"Background keepalive armed") : IMLocalized(@"Add audio background mode for reliable keepalive");
+        NSString *subtitle = state.hasAudioMode ? IMLocalized(@"Immortalizer enabled.") : IMLocalized(@"Add audio background mode for reliable keepalive");
         [IMStatusCapsuleView showInView:self.view
                                   title:IMLocalized(@"Immortalized")
                                subtitle:subtitle

@@ -8,7 +8,7 @@ NSArray<NSString *> *IMLanguageCodes(void) {
     return @[@"system", @"en", @"ar", @"de", @"es", @"fr", @"ja", @"ru", @"uk", @"vi", @"zh-Hans", @"zh-Hant"];
 }
 NSString *IMLanguageName(NSString *code) {
-    NSDictionary *names = @{@"system": IMLocalized(@"System language"), @"en": @"English", @"ar": @"العربية",
+    NSDictionary *names = @{@"system": IMLocalized(@"Auto"), @"en": @"English", @"ar": @"العربية",
         @"de": @"Deutsch", @"es": @"Español", @"fr": @"Français", @"ja": @"日本語", @"ru": @"Русский",
         @"uk": @"Українська", @"vi": @"Tiếng Việt", @"zh-Hans": @"简体中文", @"zh-Hant": @"繁體中文"};
     return names[code] ?: @"English";

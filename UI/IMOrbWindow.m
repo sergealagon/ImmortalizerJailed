@@ -521,7 +521,7 @@ static const CGFloat kIMOrbMargin = 14.0;
 
     if (newValue) {
         [self showCapsuleTitle:IMLocalized(@"Immortalized")
-                      subtitle:(state.hasAudioMode ? IMLocalized(@"Background keepalive armed") : IMLocalized(@"Add audio background mode for reliability"))
+                      subtitle:(state.hasAudioMode ? IMLocalized(@"Immortalizer enabled.") : IMLocalized(@"Add audio background mode for reliability"))
                           icon:@"hourglass.bottomhalf.fill"
                          style:(state.hasAudioMode ? IMStatusStyleSuccess : IMStatusStyleWarning)
                    actionTitle:(state.hasAudioMode ? nil : IMLocalized(@"Fix"))

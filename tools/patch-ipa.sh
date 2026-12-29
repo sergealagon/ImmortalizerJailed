@@ -6,18 +6,16 @@
 # Usage:
 #   ./tools/patch-ipa.sh App.ipa
 #   ./tools/patch-ipa.sh App.ipa -o App-patched.ipa
-#   ./tools/patch-ipa.sh App.ipa --location --bluetooth
-#   ./tools/patch-ipa.sh App.ipa --all
+#   ./tools/patch-ipa.sh App.ipa --location
 #
 set -euo pipefail
 
 INPUT=""
 OUTPUT=""
 ADD_LOCATION=0
-ADD_BLUETOOTH=0
 
 usage() {
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,9p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
 }
 
@@ -28,17 +26,8 @@ while [[ $# -gt 0 ]]; do
             OUTPUT="$2"
             shift 2
             ;;
-        --location)
+        --location|--all)
             ADD_LOCATION=1
-            shift
-            ;;
-        --bluetooth)
-            ADD_BLUETOOTH=1
-            shift
-            ;;
-        --all)
-            ADD_LOCATION=1
-            ADD_BLUETOOTH=1
             shift
             ;;
         -h|--help)
@@ -62,18 +51,22 @@ done
 # Make the output path absolute before we cd into the temporary directory.
 OUTPUT_DIR="$(cd "$(dirname "$OUTPUT")" && pwd)"
 OUTPUT="$OUTPUT_DIR/$(basename "$OUTPUT")"
+[[ ! -e "$OUTPUT" && ! -L "$OUTPUT" ]] || { echo "Output already exists: $OUTPUT" >&2; exit 1; }
 
 PLIST_BUDDY="/usr/libexec/PlistBuddy"
 [[ -x "$PLIST_BUDDY" ]] || { echo "PlistBuddy not found (macOS required)." >&2; exit 1; }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/immortalizer-patch.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+REPACK="$(mktemp -d "$OUTPUT_DIR/.immortalizer-patch.XXXXXX")"
+trap 'rm -rf "$WORK" "$REPACK"' EXIT
 
 echo "==> Unpacking $INPUT"
 unzip -q "$INPUT" -d "$WORK"
 
-APP="$(find "$WORK/Payload" -maxdepth 1 -type d -name '*.app' | head -n 1)"
-[[ -n "$APP" ]] || { echo "No Payload/*.app found in IPA." >&2; exit 1; }
+shopt -s nullglob
+APPS=("$WORK"/Payload/*.app)
+[[ "${#APPS[@]}" -eq 1 && -d "${APPS[0]}" ]] || { echo "Expected exactly one Payload/*.app in IPA." >&2; exit 1; }
+APP="${APPS[0]}"
 PLIST="$APP/Info.plist"
 [[ -f "$PLIST" ]] || { echo "Info.plist not found in $APP." >&2; exit 1; }
 
@@ -126,15 +119,11 @@ if [[ "$ADD_LOCATION" -eq 1 ]]; then
         "Immortalizer keeps this app alive in the background."
 fi
 
-if [[ "$ADD_BLUETOOTH" -eq 1 ]]; then
-    add_mode bluetooth-central
-    add_string_if_missing "NSBluetoothAlwaysUsageDescription" \
-        "Immortalizer keeps this app alive in the background."
-fi
-
 echo "==> Repacking $OUTPUT"
-rm -f "$OUTPUT"
-(cd "$WORK" && zip -qr "$OUTPUT" Payload)
+# Preserve all archive entries and symlinks. Publish without overwriting an
+# existing file, including one created after the initial existence check.
+(cd "$WORK" && zip -qry "$REPACK/patched.ipa" .)
+ln "$REPACK/patched.ipa" "$OUTPUT"
 
 echo
 echo "Done. Sign $OUTPUT with Feather, ESign, Sideloadly, or TrollFools."

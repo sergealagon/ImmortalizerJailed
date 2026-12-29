@@ -12,6 +12,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (class, nonatomic, readonly) IMKeepAlive *shared;
 @property (nonatomic, readonly) IMStrategy activeStrategy;
 - (void)reevaluate;
+- (void)strategyFailed:(IMStrategy)strategy message:(NSString *)message;
 - (void)handleBackground;
 - (void)handleForeground;
 - (void)prepareStrategy:(IMStrategy)strategy;

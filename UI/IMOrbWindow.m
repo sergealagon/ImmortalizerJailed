@@ -1,3 +1,4 @@
+#import "IMStrings.h"
 //
 //  IMOrbWindow.m
 //  ImmortalizerJailed
@@ -80,10 +81,10 @@ static const CGFloat kIMOrbMargin = 14.0;
     container.backgroundColor = UIColor.clearColor;
     container.isAccessibilityElement = YES;
     container.accessibilityTraits = UIAccessibilityTraitButton;
-    container.accessibilityLabel = @"Immortalizer";
-    container.accessibilityHint = @"Double tap to toggle. Long press or use the actions rotor for settings.";
+    container.accessibilityLabel = IMLocalized(@"Immortalizer");
+    container.accessibilityHint = IMLocalized(@"Double tap to toggle. Long press or use the actions rotor for settings.");
     container.accessibilityCustomActions = @[
-        [[UIAccessibilityCustomAction alloc] initWithName:@"Open settings" target:self selector:@selector(accessibilityOpenSettings)],
+        [[UIAccessibilityCustomAction alloc] initWithName:IMLocalized(@"Open settings") target:self selector:@selector(accessibilityOpenSettings)],
     ];
     container.layer.shadowColor = UIColor.blackColor.CGColor;
     container.layer.shadowOpacity = 0.18;
@@ -157,10 +158,10 @@ static const CGFloat kIMOrbMargin = 14.0;
     handle.alpha = 0;
     handle.isAccessibilityElement = YES;
     handle.accessibilityTraits = UIAccessibilityTraitButton;
-    handle.accessibilityLabel = @"Immortalizer grip";
-    handle.accessibilityHint = @"Double tap to show the control.";
+    handle.accessibilityLabel = IMLocalized(@"Immortalizer grip");
+    handle.accessibilityHint = IMLocalized(@"Double tap to show the control.");
     handle.accessibilityCustomActions = @[
-        [[UIAccessibilityCustomAction alloc] initWithName:@"Open settings" target:self selector:@selector(accessibilityOpenSettings)],
+        [[UIAccessibilityCustomAction alloc] initWithName:IMLocalized(@"Open settings") target:self selector:@selector(accessibilityOpenSettings)],
     ];
     [self.rootViewController.view addSubview:handle];
     self.handleView = handle;
@@ -243,6 +244,7 @@ static const CGFloat kIMOrbMargin = 14.0;
 
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     [center addObserver:self selector:@selector(stateChanged:) name:IMStateDidChangeNotification object:nil];
+    [center addObserver:self selector:@selector(stateChanged:) name:IMLanguageDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(sheetDismissed:) name:IMSheetDidDismissNotification object:nil];
     [center addObserver:self selector:@selector(sceneActivated:) name:UISceneDidActivateNotification object:nil];
     [center addObserver:self selector:@selector(appActivated:) name:UIApplicationDidBecomeActiveNotification object:nil];
@@ -296,6 +298,12 @@ static const CGFloat kIMOrbMargin = 14.0;
 #pragma mark - Appearance
 
 - (void)refresh {
+    self.orbContainer.accessibilityLabel = IMLocalized(@"Immortalizer");
+    self.orbContainer.accessibilityHint = IMLocalized(@"Double tap to toggle. Long press or use the actions rotor for settings.");
+    self.orbContainer.accessibilityCustomActions = @[[[UIAccessibilityCustomAction alloc] initWithName:IMLocalized(@"Open settings") target:self selector:@selector(accessibilityOpenSettings)]];
+    self.handleView.accessibilityLabel = IMLocalized(@"Immortalizer grip");
+    self.handleView.accessibilityHint = IMLocalized(@"Double tap to show the control.");
+    self.handleView.accessibilityCustomActions = @[[[UIAccessibilityCustomAction alloc] initWithName:IMLocalized(@"Open settings") target:self selector:@selector(accessibilityOpenSettings)]];
     IMState *state = IMState.shared;
     BOOL enabled = state.enabled;
 
@@ -313,15 +321,15 @@ static const CGFloat kIMOrbMargin = 14.0;
     self.badgeView.hidden = !(warning || error);
     self.badgeView.backgroundColor = error ? IMTheme.danger : IMTheme.warning;
     self.badgeLabel.text = @"!";
-    self.orbContainer.accessibilityValue = enabled ? @"Immortalized" : @"At rest";
+    self.orbContainer.accessibilityValue = enabled ? IMLocalized(@"Immortalized") : IMLocalized(@"At rest");
 
     if (warning && !self.didWarnAudioMode && !self.hidden && self.window) {
         self.didWarnAudioMode = YES;
-        [self showCapsuleTitle:@"Audio mode missing"
-                      subtitle:@"Add UIBackgroundModes = audio for reliable keepalive"
+        [self showCapsuleTitle:IMLocalized(@"Audio mode missing")
+                      subtitle:IMLocalized(@"Add UIBackgroundModes = audio for reliable keepalive")
                           icon:@"exclamationmark.triangle.fill"
                          style:IMStatusStyleWarning
-                   actionTitle:@"Fix"
+                   actionTitle:IMLocalized(@"Fix")
                         action:^{
                             [self presentControlSheet];
                         }];
@@ -512,17 +520,17 @@ static const CGFloat kIMOrbMargin = 14.0;
     [self refresh];
 
     if (newValue) {
-        [self showCapsuleTitle:@"Immortalized"
-                      subtitle:(state.hasAudioMode ? @"Background keepalive armed" : @"Add audio background mode for reliability")
+        [self showCapsuleTitle:IMLocalized(@"Immortalized")
+                      subtitle:(state.hasAudioMode ? IMLocalized(@"Background keepalive armed") : IMLocalized(@"Add audio background mode for reliability"))
                           icon:@"hourglass.bottomhalf.fill"
                          style:(state.hasAudioMode ? IMStatusStyleSuccess : IMStatusStyleWarning)
-                   actionTitle:(state.hasAudioMode ? nil : @"Fix")
+                   actionTitle:(state.hasAudioMode ? nil : IMLocalized(@"Fix"))
                         action:^{
                             [self presentControlSheet];
                         }];
     } else {
-        [self showCapsuleTitle:@"At rest"
-                      subtitle:@"This app may be suspended in the background"
+        [self showCapsuleTitle:IMLocalized(@"At rest")
+                      subtitle:IMLocalized(@"This app may be suspended in the background")
                           icon:@"arrow.uturn.left.circle.fill"
                          style:IMStatusStyleInfo
                    actionTitle:nil

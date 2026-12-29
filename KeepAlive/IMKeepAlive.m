@@ -5,11 +5,11 @@
 //  Chooses and runs the best keepalive for the current app.
 //
 
+#import "IMStrings.h"
 #import "IMKeepAlive.h"
 #import "IMAudioKeepAlive.h"
 #import "IMPiPKeepAlive.h"
 #import "IMLocationKeepAlive.h"
-#import "IMBluetoothKeepAlive.h"
 #import "IMBackgroundTaskKeepAlive.h"
 #import "IMLog.h"
 #import <AVFoundation/AVFoundation.h>
@@ -18,10 +18,10 @@
 @property (nonatomic, strong) IMAudioKeepAlive *audio;
 @property (nonatomic, strong) IMPiPKeepAlive *pip;
 @property (nonatomic, strong) IMLocationKeepAlive *location;
-@property (nonatomic, strong) IMBluetoothKeepAlive *bluetooth;
 @property (nonatomic, strong) IMBackgroundTaskKeepAlive *backgroundTask;
 @property (nonatomic, assign, readwrite) IMStrategy activeStrategy;
 @property (nonatomic, assign) IMStrategy lastPreferredStrategy;
+@property (nonatomic, strong) NSTimer *healthTimer;
 @property (nonatomic, strong) NSMutableSet<NSNumber *> *failedStrategies;
 - (void)stopAllExcept:(IMStrategy)keep;
 - (void)preparePiPIfNeeded;
@@ -44,7 +44,6 @@
         _audio = [[IMAudioKeepAlive alloc] init];
         _pip = [[IMPiPKeepAlive alloc] init];
         _location = [[IMLocationKeepAlive alloc] init];
-        _bluetooth = [[IMBluetoothKeepAlive alloc] init];
         _backgroundTask = [[IMBackgroundTaskKeepAlive alloc] init];
         _activeStrategy = IMStrategyNone;
         _failedStrategies = [NSMutableSet set];
@@ -69,7 +68,38 @@
     return self;
 }
 
+- (void)strategyFailed:(IMStrategy)strategy message:(NSString *)message {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!IMState.shared.enabled || !IMState.shared.physicalBackground || self.activeStrategy != strategy) return;
+        IMState.shared.lastError = message;
+        [self.failedStrategies addObject:@(strategy)];
+        // Explicit failure must also bypass PiP's normal background-stop guard.
+        if (strategy == IMStrategyPiP) [self.pip teardown];
+        [self stopAll];
+        [self fallbackFrom:strategy];
+    });
+}
+
+- (BOOL)appAudioUsable {
+    NSString *category = AVAudioSession.sharedInstance.category;
+    return IMState.shared.hasAudioMode && !self.audio.running && IMAudioSessionIsActive() &&
+        ([category isEqualToString:AVAudioSessionCategoryPlayback] ||
+         [category isEqualToString:AVAudioSessionCategoryPlayAndRecord]);
+}
+
+- (void)startHealthTimer {
+    if (self.healthTimer) return;
+    __weak typeof(self) weakSelf = self;
+    self.healthTimer = [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer *timer) {
+        typeof(self) self = weakSelf;
+        if (self.activeStrategy == IMStrategyAppAudio && ![self appAudioUsable]) {
+            [self strategyFailed:IMStrategyAppAudio message:IMLocalized(@"App audio session is inactive; using a fallback.")];
+        }
+    }];
+}
+
 - (void)dealloc {
+    [self.healthTimer invalidate];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
@@ -121,7 +151,7 @@
     // Starting it after DidEnterBackground is usually too late.
     if (state.appInactive) {
         IMStrategy strategy = [self resolveStrategy];
-        if (strategy == IMStrategyPiP) {
+        if (strategy == IMStrategyPiP || strategy == IMStrategyLocation) {
             [self applyStrategy:strategy];
             return;
         }
@@ -144,6 +174,7 @@
         return;
     }
 
+    [self startHealthTimer];
     IMStrategy strategy = [self resolveStrategy];
     [self applyStrategy:strategy];
 }
@@ -165,6 +196,8 @@
 }
 
 - (void)stopAll {
+    [self.healthTimer invalidate];
+    self.healthTimer = nil;
     [self stopAllExcept:IMStrategyNone];
 }
 
@@ -177,7 +210,7 @@
     BOOL keepAudio = (keep == IMStrategyAppAudio ||
                       keep == IMStrategySilentAudio ||
                       keep == IMStrategyPiP);
-    if (!keepAudio && self.audio.running) [self.audio stop];
+    if (!keepAudio) [self.audio stop];
     if (keep != IMStrategyPiP) {
         if (self.pip.running) {
             IMLog(@"stopping PiP (keep=%ld, background=%d)",
@@ -186,14 +219,12 @@
         [self.pip stop];
     }
     if (keep != IMStrategyLocation && self.location.running) [self.location stop];
-    if (keep != IMStrategyBluetooth && self.bluetooth.running) [self.bluetooth stop];
     if (keep != IMStrategyBackgroundTask && self.backgroundTask.running) [self.backgroundTask stop];
 
     IMState *state = IMState.shared;
     if (!keepAudio) state.silentAudioRunning = NO;
     if (keep != IMStrategyPiP) state.pictureInPictureRunning = NO;
     if (keep != IMStrategyLocation) state.locationRunning = NO;
-    if (keep != IMStrategyBluetooth) state.bluetoothRunning = NO;
     if (keep != IMStrategyBackgroundTask) state.backgroundTaskRunning = NO;
 
     if (keep == IMStrategyNone) {
@@ -210,11 +241,6 @@
     return state.hasLocationMode && state.locationEnabled && state.locationUsageDeclared;
 }
 
-- (BOOL)bluetoothUsable {
-    IMState *state = IMState.shared;
-    return state.hasBluetoothMode && state.bluetoothEnabled && state.bluetoothUsageDeclared;
-}
-
 - (BOOL)pipUsable {
     IMState *state = IMState.shared;
     return state.pipEnabled && state.pipAvailable && state.hasAudioMode && !self.pip.unavailableThisSession;
@@ -222,11 +248,10 @@
 
 - (BOOL)strategyRunning:(IMStrategy)strategy {
     switch (strategy) {
-        case IMStrategyAppAudio: return IMState.shared.hasAudioMode;
+        case IMStrategyAppAudio: return [self appAudioUsable];
         case IMStrategySilentAudio: return self.audio.running;
         case IMStrategyPiP: return self.pip.running;
         case IMStrategyLocation: return self.location.running;
-        case IMStrategyBluetooth: return self.bluetooth.running;
         case IMStrategyBackgroundTask: return self.backgroundTask.running;
         case IMStrategyAuto:
         case IMStrategyNone:
@@ -260,18 +285,16 @@
         return IMStrategySilentAudio;
     }
     if ([self locationUsable]) return IMStrategyLocation;
-    if ([self bluetoothUsable]) return IMStrategyBluetooth;
     return IMStrategyBackgroundTask;
 }
 
 - (BOOL)strategyUsable:(IMStrategy)strategy {
     switch (strategy) {
         case IMStrategyAuto: return YES;
-        case IMStrategyAppAudio:
+        case IMStrategyAppAudio: return [self appAudioUsable];
         case IMStrategySilentAudio: return [self audioUsable];
         case IMStrategyPiP: return [self pipUsable];
         case IMStrategyLocation: return [self locationUsable];
-        case IMStrategyBluetooth: return [self bluetoothUsable];
         case IMStrategyBackgroundTask: return YES;
         case IMStrategyNone: return NO;
     }
@@ -281,6 +304,7 @@
 - (void)applyStrategy:(IMStrategy)strategy {
     IMState *state = IMState.shared;
     if (strategy == IMStrategyNone) return;
+    [self startHealthTimer];
     if ([self.failedStrategies containsObject:@(strategy)]) {
         IMLog(@"strategy %@ already failed this session, falling back",
               [state strategyName:strategy]);
@@ -297,8 +321,6 @@
             restarted = [self.pip start];
         } else if (strategy == IMStrategyLocation && !self.location.running) {
             restarted = [self.location start];
-        } else if (strategy == IMStrategyBluetooth && !self.bluetooth.running) {
-            restarted = [self.bluetooth start];
         }
         if (!restarted) {
             if (strategy == IMStrategySilentAudio && self.audio.interrupted) {
@@ -346,9 +368,6 @@
         case IMStrategyLocation:
             started = [self.location start];
             break;
-        case IMStrategyBluetooth:
-            started = [self.bluetooth start];
-            break;
         case IMStrategyBackgroundTask:
             [self.backgroundTask start];
             IMLog(@"keepalive: time-limited fallback, background execution is not guaranteed");
@@ -383,7 +402,6 @@
     NSArray<NSNumber *> *ladder = @[
         @(IMStrategySilentAudio),
         @(IMStrategyLocation),
-        @(IMStrategyBluetooth),
         @(IMStrategyBackgroundTask),
     ];
     for (NSNumber *candidate in ladder) {
@@ -411,8 +429,6 @@
 - (void)prepareStrategy:(IMStrategy)strategy {
     if (strategy == IMStrategyLocation) {
         [IMLocationKeepAlive requestPermission];
-    } else if (strategy == IMStrategyBluetooth) {
-        [IMBluetoothKeepAlive requestPermission];
     } else if (strategy == IMStrategyPiP) {
         [self.pip prepare];
     }

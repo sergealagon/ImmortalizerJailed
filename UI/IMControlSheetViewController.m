@@ -12,6 +12,8 @@
 #import "IMKeepAlive.h"
 #import "IMLog.h"
 #import "Compat.h"
+#import "IMStrings.h"
+#import "IMUpdateChecker.h"
 
 @interface IMControlSheetViewController ()
 @property (nonatomic, strong) UIScrollView *scrollView;
@@ -23,7 +25,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
 
-    self.title = @"Immortalizer";
+    self.title = @"ImmortalizerJailed";
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
@@ -62,7 +64,10 @@
                                                  name:IMStateDidChangeNotification
                                                object:nil];
 
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stateChanged:) name:IMLanguageDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stateChanged:) name:IMUpdateDidChangeNotification object:nil];
     [self reloadContent];
+    [IMUpdateChecker.shared checkIfNeeded];
 }
 
 - (void)dealloc {
@@ -89,6 +94,8 @@
 #pragma mark - Content
 
 - (void)reloadContent {
+    self.view.semanticContentAttribute = IMIsRightToLeft() ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+    self.navigationController.navigationBar.semanticContentAttribute = self.view.semanticContentAttribute;
     for (UIView *view in self.stackView.arrangedSubviews) {
         [self.stackView removeArrangedSubview:view];
         [view removeFromSuperview];
@@ -105,9 +112,10 @@
 
     [self.stackView addArrangedSubview:[self strategyCardForState:state]];
     [self.stackView addArrangedSubview:[self suppressionCardForState:state]];
+    [self.stackView addArrangedSubview:[self preferencesCard]];
     [self.stackView addArrangedSubview:[self diagnosticsCard]];
 
-    UILabel *footer = [self labelWithText:[NSString stringWithFormat:@"Immortalizer %@  •  %@", IMVersionString, IMOSVersionString()]
+    UILabel *footer = [self labelWithText:[NSString stringWithFormat:IMLocalized(@"Immortalizer %@  •  %@"), IMVersionString, IMOSVersionString()]
                                      font:IMTheme.captionFont
                                     color:UIColor.tertiaryLabelColor];
     footer.textAlignment = NSTextAlignmentCenter;
@@ -137,7 +145,7 @@
     UILabel *name = [self labelWithText:state.appName font:IMTheme.titleFont color:UIColor.labelColor];
     UILabel *bundle = [self labelWithText:state.bundleIdentifier font:IMTheme.captionFont color:IMTheme.secondaryLabel];
 
-    UILabel *pill = [self labelWithText:(state.enabled ? @"Immortalized" : @"At rest")
+    UILabel *pill = [self labelWithText:(state.enabled ? IMLocalized(@"Immortalized") : IMLocalized(@"At rest"))
                                    font:[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold]
                                   color:(state.enabled ? IMTheme.accent : IMTheme.secondaryLabel)];
     UIView *pillContainer = [[UIView alloc] initWithFrame:CGRectZero];
@@ -168,8 +176,8 @@
 }
 
 - (UIView *)primaryCardForState:(IMState *)state {
-    UILabel *title = [self labelWithText:@"Immortalize" font:IMTheme.titleFont color:UIColor.labelColor];
-    UILabel *subtitle = [self labelWithText:@"Keep this app running when it leaves the foreground."
+    UILabel *title = [self labelWithText:IMLocalized(@"Immortalize") font:IMTheme.titleFont color:UIColor.labelColor];
+    UILabel *subtitle = [self labelWithText:IMLocalized(@"Keep this app running when it leaves the foreground.")
                                        font:IMTheme.captionFont
                                       color:IMTheme.secondaryLabel];
     subtitle.numberOfLines = 0;
@@ -193,8 +201,8 @@
 }
 
 - (UIView *)strategyCardForState:(IMState *)state {
-    UILabel *title = [self labelWithText:@"Keepalive strategy" font:IMTheme.headlineFont color:UIColor.labelColor];
-    UILabel *subtitle = [self labelWithText:@"Auto picks the best option this app supports."
+    UILabel *title = [self labelWithText:IMLocalized(@"Keepalive strategy") font:IMTheme.headlineFont color:UIColor.labelColor];
+    UILabel *subtitle = [self labelWithText:IMLocalized(@"Auto picks the best option this app supports.")
                                        font:IMTheme.captionFont
                                       color:IMTheme.secondaryLabel];
     subtitle.numberOfLines = 0;
@@ -204,41 +212,36 @@
     stack.spacing = 4;
 
     [stack addArrangedSubview:[self strategyRow:IMStrategyAuto
-                                          title:@"Auto"
-                                       subtitle:@"Choose automatically"
+                                          title:IMLocalized(@"Auto")
+                                       subtitle:IMLocalized(@"Choose automatically")
                                       available:YES
                                           state:state]];
     [stack addArrangedSubview:[self strategyRow:IMStrategyAppAudio
-                                          title:@"App audio"
-                                       subtitle:@"The app already plays audio; leave it alone"
+                                          title:IMLocalized(@"App audio")
+                                       subtitle:IMLocalized(@"Uses the app’s active playback session; falls back if inactive")
                                       available:state.hasAudioMode
                                           state:state]];
     [stack addArrangedSubview:[self strategyRow:IMStrategySilentAudio
-                                          title:@"Silent audio"
-                                       subtitle:(state.hasAudioMode ? @"One silent audio engine" : @"Needs UIBackgroundModes = audio")
+                                          title:IMLocalized(@"Silent audio")
+                                       subtitle:(state.hasAudioMode ? IMLocalized(@"One silent audio engine") : IMLocalized(@"Needs UIBackgroundModes = audio"))
                                       available:state.hasAudioMode
                                           state:state]];
     [stack addArrangedSubview:[self strategyRow:IMStrategyPiP
-                                          title:@"Picture in Picture"
+                                          title:IMLocalized(@"Picture in Picture")
                                        subtitle:[self pipSubtitleForState:state]
                                       available:(state.pipAvailable && state.hasAudioMode)
                                           state:state]];
     [stack addArrangedSubview:[self strategyRow:IMStrategyLocation
-                                          title:@"Location"
+                                          title:IMLocalized(@"Location")
                                        subtitle:[self locationSubtitleForState:state]
                                       available:(state.hasLocationMode && state.locationUsageDeclared)
-                                          state:state]];
-    [stack addArrangedSubview:[self strategyRow:IMStrategyBluetooth
-                                          title:@"Bluetooth"
-                                       subtitle:[self bluetoothSubtitleForState:state]
-                                      available:(state.hasBluetoothMode && state.bluetoothUsageDeclared)
                                           state:state]];
 
     if (state.pictureInPictureRunning) {
         [stack addArrangedSubview:[self closePiPRow]];
     }
 
-    UILabel *active = [self labelWithText:[NSString stringWithFormat:@"Active: %@", state.activeStrategyDescription]
+    UILabel *active = [self labelWithText:[NSString stringWithFormat:IMLocalized(@"Active: %@"), state.activeStrategyDescription]
                                      font:IMTheme.captionFont
                                     color:IMTheme.secondaryLabel];
     [stack addArrangedSubview:active];
@@ -247,8 +250,8 @@
 }
 
 - (UIControl *)closePiPRow {
-    UILabel *titleLabel = [self labelWithText:@"Close PiP window" font:IMTheme.bodyFont color:IMTheme.danger];
-    UILabel *subtitleLabel = [self labelWithText:@"You can also tap the window and use its X button."
+    UILabel *titleLabel = [self labelWithText:IMLocalized(@"Close PiP window") font:IMTheme.bodyFont color:IMTheme.danger];
+    UILabel *subtitleLabel = [self labelWithText:IMLocalized(@"You can also tap the window and use its X button.")
                                           font:IMTheme.captionFont
                                          color:IMTheme.secondaryLabel];
     subtitleLabel.numberOfLines = 0;
@@ -273,7 +276,7 @@
     control.translatesAutoresizingMaskIntoConstraints = NO;
     control.isAccessibilityElement = YES;
     control.accessibilityTraits = UIAccessibilityTraitButton;
-    control.accessibilityLabel = @"Close PiP window";
+    control.accessibilityLabel = IMLocalized(@"Close PiP window");
     [control addSubview:row];
     row.translatesAutoresizingMaskIntoConstraints = NO;
     [NSLayoutConstraint activateConstraints:@[
@@ -287,8 +290,8 @@
 }
 
 - (UIView *)suppressionCardForState:(IMState *)state {
-    UILabel *title = [self labelWithText:@"Aggressive lifecycle suppression" font:IMTheme.headlineFont color:UIColor.labelColor];
-    UILabel *subtitle = [self labelWithText:@"Hide resign-active and background notifications from the app. Improves iOS 26/27 reliability; turn it off if the app loses state."
+    UILabel *title = [self labelWithText:IMLocalized(@"Aggressive lifecycle suppression") font:IMTheme.headlineFont color:UIColor.labelColor];
+    UILabel *subtitle = [self labelWithText:IMLocalized(@"Hide resign-active and background notifications from the app. Improves iOS 26/27 reliability; turn it off if the app loses state.")
                                        font:IMTheme.captionFont
                                       color:IMTheme.secondaryLabel];
     subtitle.numberOfLines = 0;
@@ -311,8 +314,8 @@
 }
 
 - (UIView *)diagnosticsCard {
-    UILabel *title = [self labelWithText:@"Diagnostics" font:IMTheme.headlineFont color:UIColor.labelColor];
-    UILabel *subtitle = [self labelWithText:@"Inspect hooks, audio, and the recent log."
+    UILabel *title = [self labelWithText:IMLocalized(@"Diagnostics") font:IMTheme.headlineFont color:UIColor.labelColor];
+    UILabel *subtitle = [self labelWithText:IMLocalized(@"Inspect hooks, audio, and the recent log.")
                                        font:IMTheme.captionFont
                                       color:IMTheme.secondaryLabel];
 
@@ -346,17 +349,72 @@
     return [self cardWithContent:control];
 }
 
+- (UIView *)preferencesCard {
+    UIButton *language = [UIButton buttonWithType:UIButtonTypeSystem];
+    [language setTitle:[NSString stringWithFormat:IMLocalized(@"Language: %@"), IMLanguageName(IMSelectedLanguage())] forState:UIControlStateNormal];
+    language.titleLabel.numberOfLines = 0;
+    language.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    [language addTarget:self action:@selector(languageTapped) forControlEvents:UIControlEventTouchUpInside];
+    UILabel *automatic = [self labelWithText:IMLocalized(@"Automatic update checks") font:IMTheme.bodyFont color:UIColor.labelColor];
+    automatic.numberOfLines = 0;
+    UISwitch *toggle = [UISwitch new];
+    toggle.on = IMUpdateChecker.shared.automaticChecks;
+    toggle.accessibilityLabel = IMLocalized(@"Automatic update checks");
+    [toggle addTarget:self action:@selector(updatePreferenceChanged:) forControlEvents:UIControlEventValueChanged];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[automatic, toggle]];
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 12;
+    UIButton *check = [UIButton buttonWithType:UIButtonTypeSystem];
+    [check setTitle:IMLocalized(@"Check for updates") forState:UIControlStateNormal];
+    check.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    check.enabled = !IMUpdateChecker.shared.checking;
+    [check addTarget:self action:@selector(checkUpdatesTapped) forControlEvents:UIControlEventTouchUpInside];
+    UILabel *status = [self labelWithText:IMUpdateChecker.shared.statusText font:IMTheme.captionFont color:IMTheme.secondaryLabel];
+    status.numberOfLines = 0;
+    UILabel *notice = [self labelWithText:IMLocalized(@"Updates require re-injection and signing.") font:IMTheme.captionFont color:IMTheme.secondaryLabel];
+    notice.numberOfLines = 0;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[language, row, check, status, notice]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 10;
+    if (IMUpdateChecker.shared.updateAvailable) {
+        UIButton *release = [UIButton buttonWithType:UIButtonTypeSystem];
+        [release setTitle:IMLocalized(@"Open release page") forState:UIControlStateNormal];
+        release.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+        [release addTarget:self action:@selector(openReleaseTapped) forControlEvents:UIControlEventTouchUpInside];
+        [stack addArrangedSubview:release];
+    }
+    return [self cardWithContent:stack];
+}
+
+- (void)languageTapped {
+    UIAlertController *picker = [UIAlertController alertControllerWithTitle:IMLocalized(@"Language") message:IMLocalized(@"Untranslated text uses English.") preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSString *code in IMLanguageCodes()) {
+        NSString *name = IMLanguageName(code);
+        if ([code isEqualToString:IMSelectedLanguage()]) name = [@"✓ " stringByAppendingString:name];
+        [picker addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            IMSetLanguage(code);
+        }]];
+    }
+    [picker addAction:[UIAlertAction actionWithTitle:IMLocalized(@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    picker.popoverPresentationController.sourceView = self.view;
+    picker.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+    [self presentViewController:picker animated:YES completion:nil];
+}
+- (void)updatePreferenceChanged:(UISwitch *)sender { IMUpdateChecker.shared.automaticChecks = sender.on; }
+- (void)checkUpdatesTapped { [IMUpdateChecker.shared checkManually]; }
+- (void)openReleaseTapped { [UIApplication.sharedApplication openURL:IMUpdateChecker.shared.releaseURL options:@{} completionHandler:nil]; }
+
 - (UIView *)warningCard {
-    UILabel *title = [self labelWithText:@"Background audio mode missing"
+    UILabel *title = [self labelWithText:IMLocalized(@"Background audio mode missing")
                                    font:IMTheme.headlineFont
                                   color:IMTheme.warning];
-    UILabel *body = [self labelWithText:@"This IPA does not declare audio in UIBackgroundModes. Reliable backgrounding needs it. Add it before signing."
+    UILabel *body = [self labelWithText:IMLocalized(@"This IPA does not declare audio in UIBackgroundModes. Reliable backgrounding needs it. Add it before signing.")
                                    font:IMTheme.captionFont
                                   color:IMTheme.secondaryLabel];
     body.numberOfLines = 0;
 
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    [button setTitle:@"How to fix" forState:UIControlStateNormal];
+    [button setTitle:IMLocalized(@"How to fix") forState:UIControlStateNormal];
     button.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     [button setTitleColor:IMTheme.warning forState:UIControlStateNormal];
     [button addTarget:self action:@selector(showAudioModeHelp) forControlEvents:UIControlEventTouchUpInside];
@@ -457,7 +515,6 @@
         case IMStrategySilentAudio: return state.hasAudioMode;
         case IMStrategyPiP: return state.pipAvailable && state.hasAudioMode;
         case IMStrategyLocation: return state.hasLocationMode && state.locationUsageDeclared;
-        case IMStrategyBluetooth: return state.hasBluetoothMode && state.bluetoothUsageDeclared;
         case IMStrategyBackgroundTask: return YES;
         case IMStrategyNone: return NO;
     }
@@ -466,35 +523,28 @@
 
 - (NSString *)subtitleForStrategy:(IMStrategy)strategy state:(IMState *)state {
     switch (strategy) {
-        case IMStrategyAuto: return @"Choose automatically";
-        case IMStrategyAppAudio: return @"The app already plays audio; leave it alone";
+        case IMStrategyAuto: return IMLocalized(@"Choose automatically");
+        case IMStrategyAppAudio: return IMLocalized(@"Uses the app’s active playback session; falls back if inactive");
         case IMStrategySilentAudio:
-            return state.hasAudioMode ? @"One silent audio engine" : @"Needs UIBackgroundModes = audio";
+            return state.hasAudioMode ? IMLocalized(@"One silent audio engine") : IMLocalized(@"Needs UIBackgroundModes = audio");
         case IMStrategyPiP: return [self pipSubtitleForState:state];
         case IMStrategyLocation: return [self locationSubtitleForState:state];
-        case IMStrategyBluetooth: return [self bluetoothSubtitleForState:state];
-        case IMStrategyBackgroundTask: return @"Time-limited fallback";
+        case IMStrategyBackgroundTask: return IMLocalized(@"Time-limited fallback");
         case IMStrategyNone: return @"";
     }
     return @"";
 }
 
 - (NSString *)pipSubtitleForState:(IMState *)state {
-    if (!state.pipAvailable) return @"Not supported on this device";
-    if (!state.hasAudioMode) return @"Needs UIBackgroundModes = audio";
-    return state.pipEnabled ? @"Visible PiP window" : @"Tap to enable a visible PiP window";
+    if (!state.pipAvailable) return IMLocalized(@"Not supported on this device");
+    if (!state.hasAudioMode) return IMLocalized(@"Needs UIBackgroundModes = audio");
+    return state.pipEnabled ? IMLocalized(@"Visible PiP window") : IMLocalized(@"Tap to enable a visible PiP window");
 }
 
 - (NSString *)locationSubtitleForState:(IMState *)state {
-    if (!state.hasLocationMode) return @"Needs UIBackgroundModes = location";
-    if (!state.locationUsageDeclared) return @"Needs an Always location usage description";
-    return state.locationEnabled ? @"Low-power location updates" : @"Tap to enable and request permission";
-}
-
-- (NSString *)bluetoothSubtitleForState:(IMState *)state {
-    if (!state.hasBluetoothMode) return @"Needs UIBackgroundModes = bluetooth-central";
-    if (!state.bluetoothUsageDeclared) return @"Needs a Bluetooth usage description";
-    return state.bluetoothEnabled ? @"Low-power Bluetooth scan" : @"Tap to enable and request permission";
+    if (!state.hasLocationMode) return IMLocalized(@"Needs UIBackgroundModes = location");
+    if (!state.locationUsageDeclared) return IMLocalized(@"Needs a When-In-Use location usage description");
+    return state.locationEnabled ? IMLocalized(@"Low-power location updates") : IMLocalized(@"Tap to enable and request permission");
 }
 
 #pragma mark - Actions
@@ -505,9 +555,9 @@
     [IMKeepAlive.shared reevaluate];
 
     if (sender.on) {
-        NSString *subtitle = state.hasAudioMode ? @"Background keepalive armed" : @"Add audio background mode for reliable keepalive";
+        NSString *subtitle = state.hasAudioMode ? IMLocalized(@"Background keepalive armed") : IMLocalized(@"Add audio background mode for reliable keepalive");
         [IMStatusCapsuleView showInView:self.view
-                                  title:@"Immortalized"
+                                  title:IMLocalized(@"Immortalized")
                                subtitle:subtitle
                                    icon:@"hourglass.bottomhalf.fill"
                                   style:(state.hasAudioMode ? IMStatusStyleSuccess : IMStatusStyleWarning)
@@ -528,7 +578,7 @@
 
     if (![self strategyAvailable:strategy state:state]) {
         [IMStatusCapsuleView showInView:self.view
-                                  title:@"Not available"
+                                  title:IMLocalized(@"Not available")
                                subtitle:[self subtitleForStrategy:strategy state:state]
                                    icon:@"exclamationmark.triangle.fill"
                                   style:IMStatusStyleWarning
@@ -546,10 +596,6 @@
             [state setLocationEnabled:YES];
             [IMKeepAlive.shared prepareStrategy:IMStrategyLocation];
             break;
-        case IMStrategyBluetooth:
-            [state setBluetoothEnabled:YES];
-            [IMKeepAlive.shared prepareStrategy:IMStrategyBluetooth];
-            break;
         default:
             break;
     }
@@ -561,8 +607,8 @@
     if (strategy == IMStrategyPiP && state.pipEnabled) {
         BOOL armed = state.enabled;
         [IMStatusCapsuleView showInView:self.view
-                                  title:(armed ? @"Picture in Picture armed" : @"Picture in Picture selected")
-                               subtitle:(armed ? @"It starts when you leave the app." : @"Turn on Immortalize to use it.")
+                                  title:(armed ? IMLocalized(@"Picture in Picture armed") : IMLocalized(@"Picture in Picture selected"))
+                               subtitle:(armed ? IMLocalized(@"It starts when you leave the app.") : IMLocalized(@"Turn on Immortalize to use it."))
                                    icon:@"pip.fill"
                                   style:IMStatusStyleInfo
                             actionTitle:nil
@@ -580,8 +626,8 @@
     [IMKeepAlive.shared closePictureInPicture];
     [self reloadContent];
     [IMStatusCapsuleView showInView:self.view
-                              title:@"PiP closed"
-                           subtitle:@"It will arm again when you leave the app."
+                              title:IMLocalized(@"PiP closed")
+                           subtitle:IMLocalized(@"It will arm again when you leave the app.")
                                icon:@"pip.exit"
                               style:IMStatusStyleInfo
                         actionTitle:nil
@@ -590,10 +636,10 @@
 }
 
 - (void)showAudioModeHelp {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Add background audio mode"
-                                                                   message:@"Unzip the IPA, open Payload/<App>.app/Info.plist, and add UIBackgroundModes with the value audio. Re-zip, then sign normally. The tools/patch-ipa.sh helper does this for you."
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:IMLocalized(@"Add background audio mode")
+                                                                   message:IMLocalized(@"Unzip the IPA, open Payload/<App>.app/Info.plist, and add UIBackgroundModes with the value audio. Re-zip, then sign normally. The tools/patch-ipa.sh helper does this for you.")
                                                             preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:IMLocalized(@"OK") style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 

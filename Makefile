@@ -11,6 +11,9 @@ TWEAK_NAME = ZImmortalizerJailed
 ZImmortalizerJailed_FILES = \
 	main.m \
 	Support/Compat.m \
+	Support/IMStrings.m \
+	Support/IMVersion.m \
+	Support/IMUpdateChecker.m \
 	Support/IMLog.m \
 	State/IMState.m \
 	Hooks/IMSceneHooks.m \
@@ -21,7 +24,6 @@ ZImmortalizerJailed_FILES = \
 	KeepAlive/IMAudioKeepAlive.m \
 	KeepAlive/IMPiPKeepAlive.m \
 	KeepAlive/IMLocationKeepAlive.m \
-	KeepAlive/IMBluetoothKeepAlive.m \
 	KeepAlive/IMBackgroundTaskKeepAlive.m \
 	UI/IMUI.m \
 	UI/IMTheme.m \
@@ -31,14 +33,13 @@ ZImmortalizerJailed_FILES = \
 	UI/IMDiagnosticsSheetViewController.m
 
 ZImmortalizerJailed_CFLAGS = -fobjc-arc -fcommon -Wno-error -Wno-deprecated-declarations \
-	-ISupport -IState -IHooks -IKeepAlive -IUI
+	-ISupport -IState -IHooks -IKeepAlive -IUI -I$(THEOS_PROJECT_DIR)/.theos/generated
 
-# Jailed injection puts the dylib in the app bundle's Frameworks folder. The
-# default Theos install name points at /Library/MobileSubstrate, which does not
-# exist on a jailed device.
-ZImmortalizerJailed_LDFLAGS = -install_name @executable_path/Frameworks/ZImmortalizerJailed.dylib
-
-ZImmortalizerJailed_FRAMEWORKS = UIKit Foundation AVFoundation AVKit CoreLocation CoreBluetooth \
+ZImmortalizerJailed_FRAMEWORKS = UIKit Foundation AVFoundation AVKit CoreLocation \
 	UserNotifications QuartzCore CoreMedia CoreVideo
 
 include $(THEOS_MAKE_PATH)/tweak.mk
+
+.PHONY: before-all
+before-all::
+	python3 tools/compile-translations.py --output .theos/generated/IMTranslations.inc

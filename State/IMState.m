@@ -4,6 +4,7 @@
 //
 
 #import "IMState.h"
+#import "IMStrings.h"
 #import "IMLog.h"
 #import <QuartzCore/QuartzCore.h>
 #import <notify.h>
@@ -11,14 +12,13 @@
 #import <AVKit/AVKit.h>
 
 NSNotificationName const IMStateDidChangeNotification = @"com.sergy.immortalizerjailed.statechanged";
-NSString * const IMVersionString = @"2.0.1";
+NSString * const IMVersionString = @"4.0.0";
 
 static NSString * const kIMKeyEnabled = @"immortalized";
 static NSString * const kIMKeySuppress = @"IMSuppressLifecycle";
 static NSString * const kIMKeyStrategy = @"IMPreferredStrategy";
 static NSString * const kIMKeyPiP = @"IMPiPEnabled";
 static NSString * const kIMKeyLocation = @"IMLocationEnabled";
-static NSString * const kIMKeyBluetooth = @"IMBluetoothEnabled";
 
 @interface IMState ()
 @property (nonatomic, assign, readwrite) BOOL enabled;
@@ -26,7 +26,6 @@ static NSString * const kIMKeyBluetooth = @"IMBluetoothEnabled";
 @property (nonatomic, assign, readwrite) IMStrategy preferredStrategy;
 @property (nonatomic, assign, readwrite) BOOL pipEnabled;
 @property (nonatomic, assign, readwrite) BOOL locationEnabled;
-@property (nonatomic, assign, readwrite) BOOL bluetoothEnabled;
 @property (nonatomic, assign, readwrite) BOOL physicalBackground;
 @property (nonatomic, assign, readwrite) BOOL appInactive;
 @property (nonatomic, assign, readwrite) IMStrategy activeStrategy;
@@ -34,10 +33,8 @@ static NSString * const kIMKeyBluetooth = @"IMBluetoothEnabled";
 @property (nonatomic, copy, readwrite) NSArray<NSString *> *backgroundModes;
 @property (nonatomic, assign, readwrite) BOOL hasAudioMode;
 @property (nonatomic, assign, readwrite) BOOL hasLocationMode;
-@property (nonatomic, assign, readwrite) BOOL hasBluetoothMode;
 @property (nonatomic, assign, readwrite) BOOL pipAvailable;
 @property (nonatomic, assign, readwrite) BOOL locationUsageDeclared;
-@property (nonatomic, assign, readwrite) BOOL bluetoothUsageDeclared;
 @property (nonatomic, copy, readwrite) NSString *appName;
 @property (nonatomic, copy, readwrite) NSString *bundleIdentifier;
 @end
@@ -77,22 +74,16 @@ static NSString * const kIMKeyBluetooth = @"IMBluetoothEnabled";
     id suppress = [defaults objectForKey:kIMKeySuppress];
     _suppressLifecycle = suppress ? [defaults boolForKey:kIMKeySuppress] : YES;
 
-    NSInteger strategy = [defaults integerForKey:kIMKeyStrategy];
-    if (strategy < IMStrategyAuto || strategy > IMStrategyBackgroundTask) {
-        strategy = IMStrategyAuto;
-    }
-    _preferredStrategy = (IMStrategy)strategy;
+    _preferredStrategy = IMPreferredStrategyFromStoredValue([defaults integerForKey:kIMKeyStrategy]);
 
     _pipEnabled = [defaults boolForKey:kIMKeyPiP];
     _locationEnabled = [defaults boolForKey:kIMKeyLocation];
-    _bluetoothEnabled = [defaults boolForKey:kIMKeyBluetooth];
 
     // Keep the per-strategy flags consistent with the saved preference. Older
     // builds (or a half-written defaults file) could select PiP without setting
     // its enable flag, which would silently disarm the strategy.
     if (_preferredStrategy == IMStrategyPiP) _pipEnabled = YES;
     if (_preferredStrategy == IMStrategyLocation) _locationEnabled = YES;
-    if (_preferredStrategy == IMStrategyBluetooth) _bluetoothEnabled = YES;
 
     [self detectCapabilities];
     [self notifyChanged];
@@ -108,17 +99,11 @@ static NSString * const kIMKeyBluetooth = @"IMBluetoothEnabled";
     _backgroundModes = [modes isKindOfClass:[NSArray class]] ? modes : @[];
     _hasAudioMode = [_backgroundModes containsObject:@"audio"];
     _hasLocationMode = [_backgroundModes containsObject:@"location"];
-    _hasBluetoothMode = [_backgroundModes containsObject:@"bluetooth-central"];
 
-    // Background location updates require an Always authorization. A
-    // When-In-Use-only declaration cannot keep the app alive in the background.
-    _locationUsageDeclared =
-        [bundle objectForInfoDictionaryKey:@"NSLocationAlwaysAndWhenInUseUsageDescription"] != nil ||
-        [bundle objectForInfoDictionaryKey:@"NSLocationAlwaysUsageDescription"] != nil;
-
-    _bluetoothUsageDeclared =
-        [bundle objectForInfoDictionaryKey:@"NSBluetoothAlwaysUsageDescription"] != nil ||
-        [bundle objectForInfoDictionaryKey:@"NSBluetoothPeripheralUsageDescription"] != nil;
+    // Continuous background updates may use When-In-Use authorization when
+    // started while the app is in use. Always requests need both usage strings.
+    id locationUsage = [bundle objectForInfoDictionaryKey:@"NSLocationWhenInUseUsageDescription"];
+    _locationUsageDeclared = [locationUsage isKindOfClass:NSString.class] && [locationUsage length] > 0;
 
     // Our PiP keepalive uses the video-call content source, which is iOS 15+.
     // Reporting availability on iOS 14 would offer a strategy that can never
@@ -130,9 +115,8 @@ static NSString * const kIMKeyBluetooth = @"IMBluetoothEnabled";
         }
     }
 
-    IMLog(@"capabilities: modes=%@ audio=%d location=%d bluetooth=%d pip=%d",
-          [self backgroundModesDescription], _hasAudioMode, _hasLocationMode,
-          _hasBluetoothMode, _pipAvailable);
+    IMLog(@"capabilities: modes=%@ audio=%d location=%d pip=%d",
+          [self backgroundModesDescription], _hasAudioMode, _hasLocationMode, _pipAvailable);
 }
 
 - (void)setEnabled:(BOOL)enabled {
@@ -181,16 +165,6 @@ static NSString * const kIMKeyBluetooth = @"IMBluetoothEnabled";
     [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:kIMKeyLocation];
     [[NSUserDefaults standardUserDefaults] synchronize];
     IMLog(@"locationEnabled = %d", enabled);
-    notify_post("com.sergy.immortalizerjailed.updateprefs");
-    [self notifyChanged];
-}
-
-- (void)setBluetoothEnabled:(BOOL)enabled {
-    if (_bluetoothEnabled == enabled) return;
-    _bluetoothEnabled = enabled;
-    [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:kIMKeyBluetooth];
-    [[NSUserDefaults standardUserDefaults] synchronize];
-    IMLog(@"bluetoothEnabled = %d", enabled);
     notify_post("com.sergy.immortalizerjailed.updateprefs");
     [self notifyChanged];
 }
@@ -272,26 +246,25 @@ static NSString * const kIMKeyBluetooth = @"IMBluetoothEnabled";
 
 - (NSString *)strategyName:(IMStrategy)strategy {
     switch (strategy) {
-        case IMStrategyAuto: return @"Auto";
-        case IMStrategyAppAudio: return @"App audio";
-        case IMStrategySilentAudio: return @"Silent audio";
-        case IMStrategyPiP: return @"Picture in Picture";
-        case IMStrategyLocation: return @"Location";
-        case IMStrategyBluetooth: return @"Bluetooth";
-        case IMStrategyBackgroundTask: return @"Time-limited fallback";
-        case IMStrategyNone: return @"Off";
+        case IMStrategyAuto: return IMLocalized(@"Auto");
+        case IMStrategyAppAudio: return IMLocalized(@"App audio");
+        case IMStrategySilentAudio: return IMLocalized(@"Silent audio");
+        case IMStrategyPiP: return IMLocalized(@"Picture in Picture");
+        case IMStrategyLocation: return IMLocalized(@"Location");
+        case IMStrategyBackgroundTask: return IMLocalized(@"Time-limited fallback");
+        case IMStrategyNone: return IMLocalized(@"Off");
     }
-    return @"Unknown";
+    return IMLocalized(@"Unknown");
 }
 
 - (NSString *)activeStrategyDescription {
-    if (!self.enabled) return @"Off";
-    if (!self.physicalBackground) return @"Standby";
+    if (!self.enabled) return IMLocalized(@"Off");
+    if (!self.physicalBackground) return IMLocalized(@"Standby");
     return [self strategyName:self.activeStrategy];
 }
 
 - (NSString *)backgroundModesDescription {
-    if (self.backgroundModes.count == 0) return @"(none)";
+    if (self.backgroundModes.count == 0) return IMLocalized(@"(none)");
     return [self.backgroundModes componentsJoinedByString:@", "];
 }
 

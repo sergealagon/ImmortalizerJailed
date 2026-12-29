@@ -5,6 +5,7 @@
 //  Opt-in fallback for apps that declare the location background mode.
 //
 
+#import "IMStrings.h"
 #import "IMLocationKeepAlive.h"
 #import "IMState.h"
 #import "IMKeepAlive.h"
@@ -24,7 +25,10 @@
     dispatch_once(&onceToken, ^{
         permissionManager = [[CLLocationManager alloc] init];
     });
-    [permissionManager requestAlwaysAuthorization];
+    if (!IMState.shared.locationUsageDeclared) return;
+    id always = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSLocationAlwaysAndWhenInUseUsageDescription"];
+    if ([always isKindOfClass:NSString.class] && [always length]) [permissionManager requestAlwaysAuthorization];
+    else [permissionManager requestWhenInUseAuthorization];
 }
 
 - (BOOL)running {
@@ -42,23 +46,13 @@
 
     IMState *state = IMState.shared;
     if (!state.hasLocationMode) {
-        state.lastError = @"Location keepalive needs UIBackgroundModes = location.";
+        state.lastError = IMLocalized(@"Location keepalive needs UIBackgroundModes = location.");
         IMLog(@"location keepalive unavailable: no location mode");
         return NO;
     }
     if (!state.locationUsageDeclared) {
-        state.lastError = @"Location keepalive needs a location usage description in Info.plist.";
+        state.lastError = IMLocalized(@"Location keepalive needs a location usage description in Info.plist.");
         IMLog(@"location keepalive unavailable: no usage description");
-        return NO;
-    }
-
-    NSBundle *bundle = [NSBundle mainBundle];
-    BOOL alwaysDeclared =
-        [bundle objectForInfoDictionaryKey:@"NSLocationAlwaysAndWhenInUseUsageDescription"] != nil ||
-        [bundle objectForInfoDictionaryKey:@"NSLocationAlwaysUsageDescription"] != nil;
-    if (!alwaysDeclared) {
-        state.lastError = @"Location keepalive needs an Always usage description for background updates.";
-        IMLog(@"location keepalive unavailable: no Always usage description");
         return NO;
     }
 
@@ -81,13 +75,13 @@
     self.shouldRun = YES;
     CLAuthorizationStatus status = self.manager.authorizationStatus;
     if (status == kCLAuthorizationStatusNotDetermined) {
-        [self.manager requestAlwaysAuthorization];
-        IMLog(@"location permission requested");
-        return YES;
+        self.shouldRun = NO;
+        state.lastError = IMLocalized(@"Grant location permission in the foreground before using location keepalive.");
+        return NO;
     }
     if (status == kCLAuthorizationStatusDenied || status == kCLAuthorizationStatusRestricted) {
         self.shouldRun = NO;
-        state.lastError = @"Location permission denied.";
+        state.lastError = IMLocalized(@"Location permission denied.");
         IMLog(@"location permission denied");
         return NO;
     }
@@ -124,14 +118,18 @@
         [IMState shared].locationRunning = YES;
     } else if (status == kCLAuthorizationStatusDenied || status == kCLAuthorizationStatusRestricted) {
         self.shouldRun = NO;
-        [IMState shared].lastError = @"Location permission denied.";
+        [IMState shared].lastError = IMLocalized(@"Location permission denied.");
         [IMState shared].locationRunning = NO;
-        [[IMKeepAlive shared] reevaluate];
+        [[IMKeepAlive shared] strategyFailed:IMStrategyLocation message:IMLocalized(@"Location permission denied.")];
     }
 }
 
 - (void)locationManager:(CLLocationManager *)manager didFailWithError:(NSError *)error {
     IMLog(@"location error: %@", error.localizedDescription);
+    if (self.shouldRun && error.code == kCLErrorDenied) {
+        [self stop];
+        [IMKeepAlive.shared strategyFailed:IMStrategyLocation message:IMLocalized(@"Location services are unavailable.")];
+    }
 }
 
 @end

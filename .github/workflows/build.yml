@@ -22,6 +22,11 @@ jobs:
           git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
           cp -a /tmp/sdks/iPhoneOS16.5.sdk $THEOS/sdks/
 
+      - name: Run regression checks
+        run: |
+          python3 Tests/run-tests.py
+          python3 Tests/test-patch-ipa.py
+
       - name: Build Dylib
         run: |
           # Jailed tweaks do not need rootless flags, just a standard make

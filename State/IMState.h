@@ -7,23 +7,12 @@
 //
 
 #import <Foundation/Foundation.h>
-#import <UIKit/UIKit.h>
+#import "IMStrategy.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
 FOUNDATION_EXPORT NSNotificationName const IMStateDidChangeNotification;
 FOUNDATION_EXPORT NSString * const IMVersionString;
-
-typedef NS_ENUM(NSInteger, IMStrategy) {
-    IMStrategyAuto = 0,
-    IMStrategyAppAudio,
-    IMStrategySilentAudio,
-    IMStrategyPiP,
-    IMStrategyLocation,
-    IMStrategyBluetooth,
-    IMStrategyBackgroundTask,
-    IMStrategyNone,
-};
 
 @interface IMState : NSObject
 
@@ -35,7 +24,6 @@ typedef NS_ENUM(NSInteger, IMStrategy) {
 @property (nonatomic, assign, readonly) IMStrategy preferredStrategy;
 @property (nonatomic, assign, readonly) BOOL pipEnabled;
 @property (nonatomic, assign, readonly) BOOL locationEnabled;
-@property (nonatomic, assign, readonly) BOOL bluetoothEnabled;
 
 // Live state
 @property (nonatomic, assign, readonly) BOOL physicalBackground;
@@ -48,10 +36,8 @@ typedef NS_ENUM(NSInteger, IMStrategy) {
 @property (nonatomic, copy, readonly) NSArray<NSString *> *backgroundModes;
 @property (nonatomic, assign, readonly) BOOL hasAudioMode;
 @property (nonatomic, assign, readonly) BOOL hasLocationMode;
-@property (nonatomic, assign, readonly) BOOL hasBluetoothMode;
 @property (nonatomic, assign, readonly) BOOL pipAvailable;
 @property (nonatomic, assign, readonly) BOOL locationUsageDeclared;
-@property (nonatomic, assign, readonly) BOOL bluetoothUsageDeclared;
 
 // Hook availability
 @property (nonatomic, assign) BOOL sceneHookInstalled;
@@ -67,7 +53,6 @@ typedef NS_ENUM(NSInteger, IMStrategy) {
 @property (nonatomic, assign) BOOL pictureInPictureRunning;
 @property (nonatomic, assign) BOOL pictureInPicturePossible;
 @property (nonatomic, assign) BOOL locationRunning;
-@property (nonatomic, assign) BOOL bluetoothRunning;
 @property (nonatomic, assign) BOOL backgroundTaskRunning;
 
 @property (nonatomic, copy, readonly) NSString *appName;
@@ -79,7 +64,6 @@ typedef NS_ENUM(NSInteger, IMStrategy) {
 - (void)setPreferredStrategy:(IMStrategy)strategy;
 - (void)setPipEnabled:(BOOL)enabled;
 - (void)setLocationEnabled:(BOOL)enabled;
-- (void)setBluetoothEnabled:(BOOL)enabled;
 
 - (void)notePhysicalBackground:(BOOL)background;
 - (void)noteAppInactive:(BOOL)inactive;

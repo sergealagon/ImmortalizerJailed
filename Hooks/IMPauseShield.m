@@ -9,6 +9,7 @@
 
 #import "IMPauseShield.h"
 #import "IMState.h"
+#import "IMAudioKeepAlive.h"
 #import "IMLog.h"
 #import "Compat.h"
 #import <AVFoundation/AVFoundation.h>
@@ -67,7 +68,9 @@ static BOOL hook_session_setActive(id self, SEL _cmd, BOOL active, NSError **err
         IMLog(@"blocked AVAudioSession setActive:NO");
         return YES;
     }
-    return orig_session_setActive ? orig_session_setActive(self, _cmd, active, error) : YES;
+    BOOL success = orig_session_setActive ? orig_session_setActive(self, _cmd, active, error) : NO;
+    if (success) IMAudioSessionDidSetActive(active);
+    return success;
 }
 
 static BOOL hook_session_setActiveOptions(id self, SEL _cmd, BOOL active, AVAudioSessionSetActiveOptions options, NSError **error) {
@@ -75,7 +78,9 @@ static BOOL hook_session_setActiveOptions(id self, SEL _cmd, BOOL active, AVAudi
         IMLog(@"blocked AVAudioSession setActive:NO options:%lu", (unsigned long)options);
         return YES;
     }
-    return orig_session_setActiveOptions ? orig_session_setActiveOptions(self, _cmd, active, options, error) : YES;
+    BOOL success = orig_session_setActiveOptions ? orig_session_setActiveOptions(self, _cmd, active, options, error) : NO;
+    if (success) IMAudioSessionDidSetActive(active);
+    return success;
 }
 
 @implementation IMPauseShield

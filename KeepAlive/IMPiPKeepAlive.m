@@ -15,6 +15,7 @@
 #import "IMKeepAlive.h"
 #import "IMLog.h"
 #import "IMUI.h"
+#import "IMStrings.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
 
@@ -22,6 +23,7 @@
 @property (nonatomic, strong, nullable) UIView *sourceView;
 @property (nonatomic, strong, nullable) UIView *contentView;
 @property (nonatomic, strong, nullable) UIImageView *snapshotView;
+@property (nonatomic, strong, nullable) UILabel *statusLabel;
 @property (nonatomic, strong, nullable) AVPictureInPictureController *controller;
 // Kept as id so the class loads on iOS 14 without availability warnings.
 @property (nonatomic, strong, nullable) id contentSource;
@@ -33,12 +35,24 @@
 @property (nonatomic, assign) BOOL observingPossible;
 @property (nonatomic, assign) NSInteger startAttempts;
 @property (nonatomic, assign) NSInteger failureCount;
+@property (nonatomic, assign) NSUInteger generation;
 @property (nonatomic, assign, readwrite) BOOL unavailableThisSession;
 @end
 
 @implementation IMPiPKeepAlive
 
+- (instancetype)init {
+    if ((self = [super init])) {
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(languageChanged:) name:IMLanguageDidChangeNotification object:nil];
+    }
+    return self;
+}
+- (void)languageChanged:(NSNotification *)note {
+    self.statusLabel.text = [NSString stringWithFormat:IMLocalized(@"%@ • Immortalized"), IMState.shared.appName];
+    self.contentView.semanticContentAttribute = IMIsRightToLeft() ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+}
 - (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
     [self stopObservingPossible];
 }
 
@@ -90,14 +104,14 @@
 
     IMState *state = IMState.shared;
     if (!state.hasAudioMode) {
-        state.lastError = @"Picture in Picture needs the audio background mode.";
+        state.lastError = IMLocalized(@"Picture in Picture needs the audio background mode.");
         IMLog(@"PiP unavailable: no audio background mode");
         return NO;
     }
 
     if (@available(iOS 15.0, *)) {
         if (![AVPictureInPictureController isPictureInPictureSupported]) {
-            state.lastError = @"Picture in Picture is not supported on this device.";
+            state.lastError = IMLocalized(@"Picture in Picture is not supported on this device.");
             IMLog(@"PiP unavailable: not supported");
             return NO;
         }
@@ -114,7 +128,7 @@
         if (self.starting) return YES;
 
         if (!self.controller) {
-            state.lastError = @"Picture in Picture could not be prepared.";
+            state.lastError = IMLocalized(@"Picture in Picture could not be prepared.");
             IMLog(@"PiP unavailable: controller could not be built");
             return NO;
         }
@@ -126,7 +140,7 @@
         return YES;
     }
 
-    state.lastError = @"Picture in Picture requires iOS 15 or newer.";
+    state.lastError = IMLocalized(@"Picture in Picture requires iOS 15 or newer.");
     IMLog(@"PiP unavailable: iOS < 15");
     return NO;
 }
@@ -139,6 +153,7 @@
         return;
     }
 
+    self.generation += 1;
     self.shouldRun = NO;
     self.starting = NO;
     self.startAttempts = 0;
@@ -177,13 +192,14 @@
             [self.controller stopPictureInPicture];
 
             if (returningToForeground) {
+                AVPictureInPictureController *stoppingController = self.controller;
                 __weak typeof(self) weakSelf = self;
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{
                     __strong typeof(weakSelf) self = weakSelf;
-                    if (!self.controller) return;
+                    if (self.controller != stoppingController) return;
                     IMState *current = IMState.shared;
-                    if (current.enabled && current.preferredStrategy == IMStrategyPiP) {
+                    if (current.enabled && current.preferredStrategy == IMStrategyPiP && !self.unavailableThisSession) {
                         self.controller.canStartPictureInPictureAutomaticallyFromInline = YES;
                     }
                 });
@@ -214,6 +230,7 @@
         return;
     }
 
+    self.generation += 1;
     self.shouldRun = NO;
     self.unavailableThisSession = YES;
     self.starting = NO;
@@ -242,6 +259,7 @@
         return;
     }
 
+    self.generation += 1;
     self.shouldRun = NO;
     self.starting = NO;
     self.startAttempts = 0;
@@ -253,6 +271,7 @@
     [self stopObservingPossible];
 
     if (@available(iOS 15.0, *)) {
+        self.controller.canStartPictureInPictureAutomaticallyFromInline = NO;
         if (self.controller.isPictureInPictureActive) {
             [self.controller stopPictureInPicture];
         }
@@ -270,6 +289,7 @@
 }
 
 - (void)resetAvailability {
+    self.generation += 1;
     self.unavailableThisSession = NO;
     self.starting = NO;
     self.startAttempts = 0;
@@ -341,11 +361,13 @@
         [content addSubview:snapshot];
 
         UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(12, 12, 260, 20)];
-        label.text = [NSString stringWithFormat:@"%@ • Immortalized", IMState.shared.appName];
+        label.text = [NSString stringWithFormat:IMLocalized(@"%@ • Immortalized"), IMState.shared.appName];
         label.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
         label.textColor = UIColor.whiteColor;
         label.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleRightMargin;
         [content addSubview:label];
+        self.statusLabel = label;
+        content.semanticContentAttribute = IMIsRightToLeft() ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
 
         self.contentView = content;
         self.snapshotView = snapshot;
@@ -395,15 +417,17 @@
         return;
     }
 
+    self.generation += 1;
     self.starting = YES;
     IMLog(@"PiP starting (attempt %ld)", (long)self.startAttempts);
     [self.controller startPictureInPicture];
     [self startSnapshotTimer];
 
+    NSUInteger generation = self.generation;
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self || !self.starting) return;
+        if (!self || self.generation != generation || !self.starting) return;
         if (self.controller.isPictureInPictureActive) return;
         IMLog(@"PiP start timed out");
         [self handleStartFailure:nil];
@@ -439,12 +463,13 @@
     self.failureCount += 1;
     if (error) {
         IMLog(@"PiP failed to start: %@", error.localizedDescription);
-        [IMState shared].lastError = [NSString stringWithFormat:@"PiP: %@", error.localizedDescription];
+        [IMState shared].lastError = [NSString stringWithFormat:IMLocalized(@"PiP: %@"), error.localizedDescription];
     }
 
     if (self.shouldRun && self.failureCount < 3) {
+        NSUInteger generation = self.generation;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self attemptStart];
+            if (self.generation == generation) [self attemptStart];
         });
         return;
     }
@@ -454,7 +479,7 @@
     self.unavailableThisSession = YES;
     self.shouldRun = NO;
     [self teardown];
-    if (!error) [IMState shared].lastError = @"Picture in Picture could not start.";
+    if (!error) [IMState shared].lastError = IMLocalized(@"Picture in Picture could not start.");
     [[IMKeepAlive shared] reevaluate];
 }
 
@@ -529,6 +554,7 @@
 #pragma mark - AVPictureInPictureControllerDelegate
 
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
+    if (pictureInPictureController != self.controller) return;
     IMLog(@"PiP started");
     self.shouldRun = YES;
     self.starting = NO;
@@ -541,6 +567,7 @@
 }
 
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
+    if (pictureInPictureController != self.controller) return;
     IMLog(@"PiP stopped");
     [IMState shared].pictureInPictureRunning = NO;
 
@@ -556,7 +583,9 @@
             // the window again before the async teardown runs.
             self.controller.canStartPictureInPictureAutomaticallyFromInline = NO;
         }
+        NSUInteger generation = self.generation;
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.generation != generation || self.controller != pictureInPictureController) return;
             [self teardown];
             [[IMKeepAlive shared] reevaluate];
         });
@@ -565,6 +594,7 @@
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController
     failedToStartPictureInPictureWithError:(NSError *)error {
+    if (pictureInPictureController != self.controller) return;
     // A timeout may already have handled this attempt.
     if (!self.starting) {
         IMLog(@"PiP late failure ignored: %@", error.localizedDescription);

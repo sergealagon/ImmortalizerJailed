@@ -29,6 +29,8 @@
 #import "IMOrbWindow.h"
 #import "IMLog.h"
 #import "Compat.h"
+#import "IMStrings.h"
+#import "IMUpdateChecker.h"
 
 static void IMPrefsChanged(CFNotificationCenterRef center,
                            void *observer,
@@ -52,7 +54,6 @@ __attribute__((constructor)) static void IMInitialize(void) {
         dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_NOW);
         dlopen("/System/Library/Frameworks/UserNotifications.framework/UserNotifications", RTLD_NOW);
         dlopen("/System/Library/Frameworks/CoreLocation.framework/CoreLocation", RTLD_NOW);
-        dlopen("/System/Library/Frameworks/CoreBluetooth.framework/CoreBluetooth", RTLD_NOW);
 
         [IMState shared];
 
@@ -70,6 +71,10 @@ __attribute__((constructor)) static void IMInitialize(void) {
                                         NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
 
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            [NSNotificationCenter.defaultCenter postNotificationName:IMLanguageDidChangeNotification object:nil];
+            [IMUpdateChecker.shared checkIfNeeded];
+        }];
         dispatch_async(dispatch_get_main_queue(), ^{
             [[IMOrbWindow shared] showOrb];
             [[IMKeepAlive shared] reevaluate];

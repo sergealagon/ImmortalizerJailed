@@ -1,9 +1,9 @@
 # ImmortalizerJailed
 
-A jailed iOS tweak that keeps apps running in the background. It is a dylib
+Version **4.0.0**. A jailed iOS tweak version of Immortalizer that keeps apps running in the background. It is a dylib
 injected into an IPA — no jailbreak and no TrollStore required.
 
-This rewrite targets iOS 14 and newer, including iOS 26/27.
+V4 is a complete rewrite, targets iOS 14+
 
 ## What it does
 
@@ -11,15 +11,14 @@ Immortalizer combines four independent mechanisms:
 
 1. **Scene filtering** — keeps the app's in-process `UIScene` foreground by
    filtering the settings diff sent to `FBSWorkspaceScenesClient`. The check is
-   typed (`BSSettings`), not string matching, with a string fallback when the
-   private API changes shape.
+   typed (`BSSettings`).
 2. **Lifecycle suppression** — hides resign-active/background notifications from
    the app, which stops iOS 26/27 apps from pausing themselves. On by default.
 3. **Pause shield** — blocks automatic `AVPlayer`/`AVAudioPlayer` pauses during
    the background transition and blocks `AVAudioSession setActive:NO` while
    backgrounded.
 4. **Keepalive** — a silent `AVAudioEngine` source node (or an opt-in PiP,
-   location, or Bluetooth strategy) keeps the process eligible to run.
+   location strategy) keeps the process eligible to run.
 
 ## Requirements
 
@@ -35,19 +34,17 @@ sheet (`Audio mode: Declared`); if it says `Missing`, patch the IPA.
 
 ## Install
 
-1. Build the dylib (see **Build**), or download the artifact from GitHub Actions.
+1. Build the dylib, or download the artifact from GitHub Actions.
 2. Patch the IPA so the app declares the audio background mode:
 
    ```sh
    ./tools/patch-ipa.sh MyApp.ipa
    ```
 
-   Optional fallbacks:
+   To enable the optional Location strategy:
 
    ```sh
-   ./tools/patch-ipa.sh MyApp.ipa --location --bluetooth
-   # or
-   ./tools/patch-ipa.sh MyApp.ipa --all
+   ./tools/patch-ipa.sh MyApp.ipa --location
    ```
 
 3. Inject `ZImmortalizerJailed.dylib` with your signer and sign the patched IPA.
@@ -70,8 +67,7 @@ the dylib.
 
 - **Immortalize** — the main switch.
 - **Keepalive strategy** — `Auto`, `App audio`, `Silent audio`,
-  `Picture in Picture`, `Location`, `Bluetooth`. A dimmed strategy can still be
-  tapped; it explains what the IPA is missing.
+  `Picture in Picture`, `Location`. Tap a dimmed strategy to see its requirements.
 - **Aggressive lifecycle suppression** — on by default. Turn it off if an app
   loses state when backgrounded.
 - **Diagnostics** — hook status, environment, audio state, and a recent log.
@@ -81,28 +77,51 @@ the dylib.
 | Strategy | Requirement | Notes |
 |---|---|---|
 | Auto | — | Picks the best available option |
-| App audio | `audio` mode | The app already plays audio; no silent engine is added |
+| App audio | `audio` mode + active playback session | No silent engine is added; falls back if the session becomes inactive. The app must actually render audio |
 | Silent audio | `audio` mode | One `AVAudioEngine` with a zero-filled source node |
 | Picture in Picture | `audio` mode, iOS 15+ | Visible PiP window; opt-in. Armed while foreground, starts when you leave the app |
-| Location | `location` mode + Always usage string | Low-power updates; opt-in, battery cost |
-| Bluetooth | `bluetooth-central` mode + usage string | Low-power scan; opt-in, battery cost |
+| Location | `location` mode + When-In-Use usage string | Low-power updates; opt-in, battery cost. Started during the inactive transition; grant permission in the foreground |
 | Background task | — | Time-limited fallback, not indefinite |
 
 If a strategy cannot start, Immortalizer walks down the ladder automatically
 and records the failure in the log and the `Last error` diagnostic row.
 
+## Language
+
+Open the control sheet and tap **Language**. Choose System language, English,
+or one of ten additional languages. Arabic uses a right-to-left layout. The
+language setting applies to Immortalizer’s interface.
+
+To contribute translations, edit the JSON values described in
+[Translations/README.md](Translations/README.md), validate them, then rebuild.
+All strings are embedded in the dylib; injection needs no resource bundle.
+
+## Updates
+
+The control sheet offers **Check for updates** and an **Automatic update
+checks** switch, off by default. Opting in checks the public GitHub latest-release
+API at most once per day while the app is active. Manual checks have a
+one-minute cooldown; GitHub rate limits are respected.
+
+Checks contact `api.github.com` and send the tweak version in a User-Agent.
+No GitHub token is required and no app identifiers or diagnostic logs are sent.
+The latest valid release tag is cached per injected app. An available update
+opens the GitHub release page; download the dylib and inject/sign the app again.
+The tweak does not install updates itself.
+
 ## Verify it works
 
-1. Enable the orb, then press the Home button / swipe up.
-2. Reopen the app after a minute and open **Diagnostics**.
-3. Expected values:
-   - `Audio mode: Declared`
-   - `Silent engine: Running` (for Silent audio) or `Session active: Yes`
-   - `Scene filtering: Installed`
-   - `Physical background: Yes` while the app was backgrounded
-4. Leave the app backgrounded for several minutes, then return. If the app was
-   terminated, copy the diagnostics report and check the log for the last
-   keepalive action before the gap.
+1. Open **Diagnostics** and confirm `Audio mode: Declared` and
+   `Scene filtering: Installed`.
+2. Enable **Immortalize**, select **Silent audio**, then go to the Home Screen.
+3. Return after a few minutes. Check that the app resumes where you left it.
+4. In the recent log, look for `physicalBackground = 1`,
+   `silent audio engine started`, and a foreground transition after you returned.
+   The live rows should now show `Physical background: No` and
+   `Silent engine: Stopped`.
+
+If the app relaunched, copy the diagnostics report and include the selected
+strategy and how long the app was in the background.
 
 ## Diagnostics
 
@@ -113,37 +132,25 @@ background modes, hook status, audio session state, and the recent log.
 If the report says `Audio mode: Missing`, patch the IPA with
 `tools/patch-ipa.sh` and reinstall.
 
-## Build
-
-```sh
-export THEOS=~/theos
-make FINALPACKAGE=1 -j$(sysctl -n hw.ncpu)
-```
-
-The dylib is written to `.theos/obj/ZImmortalizerJailed.dylib`. The Makefile
-uses the iOS 16.5 SDK with a deployment target of iOS 14.0 and an install name of
-`@executable_path/Frameworks/ZImmortalizerJailed.dylib`, which is what jailed
-injection expects.
-
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
 | `Audio mode: Missing` | Patch the IPA with `tools/patch-ipa.sh`, then re-sign. |
-| App still suspends after a few minutes | Confirm `Silent engine: Running`; check for an audio interruption in the log. Some apps stop their own audio after the 5 s pause shield; try `Silent audio` instead of `App audio`. |
+| App still suspends after a few minutes | Check the recent log for `silent audio engine started` and any audio interruptions. Some apps stop their own audio after the 5 s pause shield. If you selected `App audio`, try `Silent audio`. |
 | App loses state when backgrounded | Turn off **Aggressive lifecycle suppression**. |
-| Notifications do not appear while backgrounded | Ensure the app sets a `UNUserNotificationCenter` delegate and that Immortalizer is enabled. The hook is installed before launch. |
+| Notifications do not appear while backgrounded | First verify push works in the same signed app with Immortalizer disabled. APNs still needs valid entitlements and registration. The presentation hook preserves the app delegate’s processing while requesting background banners. |
 | PiP never appears | PiP needs iOS 15+, the `audio` background mode, and is armed while the app is in the foreground. Select **Picture in Picture**, then leave the app. Diagnostics should show `PiP possible: Yes` before you background. If it stays `No`, try another strategy. |
-| Location/Bluetooth row is dimmed | The IPA does not declare the matching background mode or usage string. Re-patch with `--location` / `--bluetooth`. Location also needs an Always usage description. |
+| Location row is dimmed | Use `--location` to add the location background mode and its usage description. Grant permission while the app is foregrounded. |
 | Orb does not appear | The app may create its window late. Wait a few seconds, or reopen the app. Check the log for `orb attached to scene`. |
 
 ## Known limits
 
-- Without a declared background mode, no keepalive can guarantee execution.
+- Without a declared background mode in app's plist, no keepalive can guarantee execution.
 - Suppressing lifecycle notifications can cause apps that save state on
   background to lose state. Use the toggle if that happens.
 - PiP is visible and can be closed by the user.
-- Location and Bluetooth keepalives cost battery and require permission.
+- Location keepalive costs battery and requires permission.
 - Private APIs can change again. Every hook is guarded and logged, and the
   diagnostics report shows which hooks installed.
 

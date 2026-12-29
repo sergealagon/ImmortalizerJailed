@@ -16,98 +16,58 @@
 #import <objc/runtime.h>
 
 static void (*orig_setDelegate)(id, SEL, id<UNUserNotificationCenterDelegate>);
-static NSMutableDictionary<NSString *, NSValue *> *IMOriginalWillPresentIMPs(void) {
-    static NSMutableDictionary<NSString *, NSValue *> *imps = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        imps = [NSMutableDictionary dictionary];
-    });
-    return imps;
-}
-
-// Returns the class in the hierarchy that actually implements `sel`, so the
-// original IMP is stored under the class that owns the method. This matters
-// when two delegates inherit willPresent from the same superclass.
-static Class IMClassOwningInstanceMethod(Class cls, SEL sel) {
-    for (Class current = cls; current; current = class_getSuperclass(current)) {
-        unsigned int count = 0;
-        Method *methods = class_copyMethodList(current, &count);
-        BOOL found = NO;
-        for (unsigned int index = 0; index < count; index++) {
-            if (method_getName(methods[index]) == sel) {
-                found = YES;
-                break;
-            }
+// Each replacement captures its own original IMP. Looking up the original by
+// the receiver's class recurses when a subclass implementation calls super.
+static void IMHookNotificationDelegate(id<UNUserNotificationCenterDelegate> delegate) {
+    if (!delegate) return;
+    Class cls = object_getClass(delegate);
+    SEL selector = @selector(userNotificationCenter:willPresentNotification:withCompletionHandler:);
+    static NSMutableSet<NSString *> *hooked;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ hooked = [NSMutableSet set]; });
+    @synchronized (hooked) {
+        NSString *key = NSStringFromClass(cls);
+        if ([hooked containsObject:key]) return;
+        Method method = class_getInstanceMethod(cls, selector);
+        IMP original = method ? method_getImplementation(method) : NULL;
+        typedef void (*Handler)(id, SEL, UNUserNotificationCenter *, UNNotification *, void (^)(UNNotificationPresentationOptions));
+        IMP replacement = imp_implementationWithBlock(^(id receiver, UNUserNotificationCenter *center,
+                                                       UNNotification *notification,
+                                                       void (^completion)(UNNotificationPresentationOptions)) {
+            BOOL force = IMState.shared.enabled && IMState.shared.physicalBackground;
+            // Preserve the app's processing, including asynchronous completion.
+            // Defend against a delegate accidentally completing more than once.
+            NSObject *lock = [NSObject new];
+            __block BOOL completed = NO;
+            void (^finish)(UNNotificationPresentationOptions) = ^(UNNotificationPresentationOptions options) {
+                @synchronized (lock) {
+                    if (completed) return;
+                    completed = YES;
+                }
+                if (force) options |= UNNotificationPresentationOptionBanner |
+                    UNNotificationPresentationOptionList | UNNotificationPresentationOptionSound |
+                    UNNotificationPresentationOptionBadge;
+                if (completion) completion(options);
+            };
+            if (original) ((Handler)original)(receiver, selector, center, notification, finish);
+            else finish(UNNotificationPresentationOptionNone);
+        });
+        struct objc_method_description description = protocol_getMethodDescription(
+            @protocol(UNUserNotificationCenterDelegate), selector, NO, YES);
+        const char *types = method ? method_getTypeEncoding(method) : (description.types ?: "v@:@@@?");
+        // Add a class-local method if the implementation was inherited.
+        if (!class_addMethod(cls, selector, replacement, types)) {
+            method_setImplementation(class_getInstanceMethod(cls, selector), replacement);
         }
-        free(methods);
-        if (found) return current;
+        [hooked addObject:key];
+        IMLog(@"hooked willPresent on %@", key);
     }
-    return Nil;
-}
-
-static IMP IMOriginalWillPresentForObject(id object) {
-    Class cls = [object class];
-    IMP result = NULL;
-    @synchronized (IMOriginalWillPresentIMPs()) {
-        while (cls && !result) {
-            NSValue *value = IMOriginalWillPresentIMPs()[NSStringFromClass(cls)];
-            if (value) result = [value pointerValue];
-            cls = class_getSuperclass(cls);
-        }
-    }
-    return result;
-}
-
-typedef void (*IMWillPresentIMP)(id, SEL, UNUserNotificationCenter *, UNNotification *, void (^)(UNNotificationPresentationOptions));
-
-static void hook_willPresent(id self, SEL _cmd, UNUserNotificationCenter *center, UNNotification *notification, void (^completionHandler)(UNNotificationPresentationOptions)) {
-    IMState *state = IMState.shared;
-    if (state.enabled && state.physicalBackground) {
-        IMLog(@"forcing notification presentation while backgrounded");
-        completionHandler(UNNotificationPresentationOptionBanner |
-                          UNNotificationPresentationOptionList |
-                          UNNotificationPresentationOptionSound |
-                          UNNotificationPresentationOptionBadge);
-        return;
-    }
-
-    IMP original = IMOriginalWillPresentForObject(self);
-    if (original) {
-        IMWillPresentIMP function = (IMWillPresentIMP)original;
-        function(self, _cmd, center, notification, completionHandler);
-        return;
-    }
-
-    completionHandler(UNNotificationPresentationOptionNone);
 }
 
 static void hook_setDelegate(id self, SEL _cmd, id<UNUserNotificationCenterDelegate> delegate) {
+    // Install before UNUserNotificationCenter caches optional delegate methods.
+    IMHookNotificationDelegate(delegate);
     if (orig_setDelegate) orig_setDelegate(self, _cmd, delegate);
-    if (!delegate) return;
-
-    Class delegateClass = [delegate class];
-    SEL selector = @selector(userNotificationCenter:willPresentNotification:withCompletionHandler:);
-    Class owner = IMClassOwningInstanceMethod(delegateClass, selector);
-    Method method = class_getInstanceMethod(owner ?: delegateClass, selector);
-    NSString *key = NSStringFromClass(owner ?: delegateClass);
-
-    if (method) {
-        IMP current = method_getImplementation(method);
-        if (current == (IMP)hook_willPresent) return;
-        @synchronized (IMOriginalWillPresentIMPs()) {
-            IMOriginalWillPresentIMPs()[key] = [NSValue valueWithPointer:current];
-        }
-        method_setImplementation(method, (IMP)hook_willPresent);
-        IMLog(@"hooked willPresent on %@", key);
-        return;
-    }
-
-    struct objc_method_description description =
-        protocol_getMethodDescription(@protocol(UNUserNotificationCenterDelegate), selector, NO, YES);
-    const char *types = description.types ?: "v@:@@@?";
-    if (class_addMethod(delegateClass, selector, (IMP)hook_willPresent, types)) {
-        IMLog(@"added willPresent to %@", key);
-    }
 }
 
 @implementation IMNotificationHooks
@@ -118,6 +78,7 @@ static void hook_setDelegate(id self, SEL _cmd, id<UNUserNotificationCenterDeleg
     dispatch_once(&onceToken, ^{
         Class centerClass = NSClassFromString(@"UNUserNotificationCenter");
         installed = IMReplaceInstanceMethod(centerClass, @selector(setDelegate:), (IMP)hook_setDelegate, (IMP *)&orig_setDelegate);
+        if (installed) IMHookNotificationDelegate(UNUserNotificationCenter.currentNotificationCenter.delegate);
         [IMState shared].notificationHookInstalled = installed;
         IMLog(@"notification hook installed = %d", installed);
     });

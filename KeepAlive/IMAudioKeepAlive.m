@@ -6,20 +6,27 @@
 //  per-second player recreation, no repeated setActive:YES.
 //
 
+#import "IMStrings.h"
 #import "IMAudioKeepAlive.h"
 #import "IMState.h"
+#import "IMKeepAlive.h"
 #import "IMLog.h"
 #import <AVFoundation/AVFoundation.h>
+#import <stdatomic.h>
 
+static atomic_int IMObservedSessionActive = -1;
+void IMAudioSessionDidSetActive(BOOL active) {
+    atomic_store(&IMObservedSessionActive, active ? 1 : 0);
+}
 BOOL IMAudioSessionIsActive(void) {
     AVAudioSession *session = AVAudioSession.sharedInstance;
-    if (![session respondsToSelector:NSSelectorFromString(@"isActive")]) return NO;
-    @try {
-        id value = [session valueForKey:@"active"];
-        return [value boolValue];
-    } @catch (__unused NSException *exception) {
-        return NO;
+    if ([session respondsToSelector:NSSelectorFromString(@"isActive")]) {
+        @try {
+            id value = [session valueForKey:@"active"];
+            if ([value respondsToSelector:@selector(boolValue)]) return [value boolValue];
+        } @catch (__unused NSException *exception) {}
     }
+    return atomic_load(&IMObservedSessionActive) == 1;
 }
 
 @interface IMAudioKeepAlive ()
@@ -68,6 +75,8 @@ BOOL IMAudioSessionIsActive(void) {
         [IMState shared].silentAudioRunning = YES;
         return YES;
     }
+    // Keep recovery alive even if the first start happens during a call.
+    [self startWatchdog];
     return [self startEngine];
 }
 
@@ -113,14 +122,15 @@ BOOL IMAudioSessionIsActive(void) {
                              mode:AVAudioSessionModeDefault
                           options:AVAudioSessionCategoryOptionMixWithOthers
                             error:&error]) {
-            IMLog(@"audio session category failed: %@", error.localizedDescription);
+            [IMState shared].lastError = [NSString stringWithFormat:IMLocalized(@"Audio session: %@"), error.localizedDescription ?: @"unknown error"];
+            return NO;
         }
 
         error = nil;
         if (![session setActive:YES error:&error]) {
             NSString *message = error.localizedDescription ?: @"unknown error";
             IMLog(@"audio session activation failed: %@", message);
-            [IMState shared].lastError = [NSString stringWithFormat:@"Audio session: %@", message];
+            [IMState shared].lastError = [NSString stringWithFormat:IMLocalized(@"Audio session: %@"), message];
             return NO;
         }
     }
@@ -151,7 +161,7 @@ BOOL IMAudioSessionIsActive(void) {
     if (![engine startAndReturnError:&error]) {
         NSString *message = error.localizedDescription ?: @"unknown error";
         IMLog(@"audio engine start failed: %@", message);
-        [IMState shared].lastError = [NSString stringWithFormat:@"Audio engine: %@", message];
+        [IMState shared].lastError = [NSString stringWithFormat:IMLocalized(@"Audio engine: %@"), message];
         [engine detachNode:source];
         return NO;
     }
@@ -190,25 +200,39 @@ BOOL IMAudioSessionIsActive(void) {
         if (self.interrupted) return;
 
         if (self.engine.isRunning) {
-            // The engine can stay "running" after another app takes the audio
-            // session. Re-activate so the process remains eligible to run.
             if (!IMAudioSessionIsActive()) {
                 NSError *error = nil;
                 if (![AVAudioSession.sharedInstance setActive:YES error:&error]) {
+                    self.restartAttempts += 1;
                     IMLog(@"audio session reactivation failed: %@", error.localizedDescription);
+                    if (self.restartAttempts >= 6) [self failRecovery];
+                    return;
                 }
             }
+            self.restartAttempts = 0;
             return;
         }
 
         if (self.restartAttempts >= 6) {
-            IMLog(@"audio watchdog backing off after %ld attempts", (long)self.restartAttempts);
+            [self failRecovery];
             return;
         }
         self.restartAttempts += 1;
         IMLog(@"audio watchdog restarting engine (attempt %ld)", (long)self.restartAttempts);
         [self startEngine];
     }];
+}
+
+- (void)failRecovery {
+    [self.watchdog invalidate];
+    self.watchdog = nil;
+    self.shouldRun = NO;
+    IMStrategy strategy = IMKeepAlive.shared.activeStrategy;
+    if (strategy == IMStrategySilentAudio || strategy == IMStrategyPiP) {
+        [IMKeepAlive.shared strategyFailed:strategy message:IMLocalized(@"Audio recovery failed after six attempts.")];
+    } else {
+        [self stop];
+    }
 }
 
 - (void)restartIfNeeded {
@@ -218,10 +242,15 @@ BOOL IMAudioSessionIsActive(void) {
 }
 
 - (void)handleInterruption:(NSNotification *)notification {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self handleInterruption:notification]; });
+        return;
+    }
     NSNumber *type = notification.userInfo[AVAudioSessionInterruptionTypeKey];
     if (type.integerValue == AVAudioSessionInterruptionTypeBegan) {
         IMLog(@"audio interruption began");
         self.interrupted = YES;
+        IMAudioSessionDidSetActive(NO);
         [IMState shared].interruptionCount += 1;
         // Do not tear the engine down here. The state change that teardown
         // posts would make IMKeepAlive treat a normal phone call as a broken
@@ -240,6 +269,10 @@ BOOL IMAudioSessionIsActive(void) {
 }
 
 - (void)handleRouteChange:(NSNotification *)notification {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self handleRouteChange:notification]; });
+        return;
+    }
     if (self.interrupted) return;
     NSNumber *reason = notification.userInfo[AVAudioSessionRouteChangeReasonKey];
     IMLog(@"audio route changed (reason %@)", reason);
@@ -251,17 +284,26 @@ BOOL IMAudioSessionIsActive(void) {
 }
 
 - (void)handleMediaServicesReset:(NSNotification *)notification {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self handleMediaServicesReset:notification]; });
+        return;
+    }
     IMLog(@"media services reset");
+    IMAudioSessionDidSetActive(NO);
     self.interrupted = NO;
     [self teardownEngine];
     if (self.shouldRun) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self startEngine];
+            [self restartIfNeeded];
         });
     }
 }
 
 - (void)handleConfigurationChange:(NSNotification *)notification {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self handleConfigurationChange:notification]; });
+        return;
+    }
     if (!self.shouldRun || self.interrupted) return;
     IMLog(@"audio engine configuration changed");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{

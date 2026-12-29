@@ -80,7 +80,8 @@ static id IMDiffChild(id diff, NSString *key, const char *ivarName) {
     }
 
     Ivar ivar = IMFindIvar([diff class], ivarName);
-    if (ivar) {
+    const char *type = ivar ? ivar_getTypeEncoding(ivar) : NULL;
+    if (type && type[0] == '@') {
         id value = object_getIvar(diff, ivar);
         if (value) return value;
     }
@@ -134,7 +135,7 @@ static IMDiffAnalysis IMAnalyzeDiff(id diff) {
     id other = IMOtherSettingsDiff(diff);
     if (other && [other respondsToSelector:@selector(objectForSetting:)]) {
         id reasons = [(id<IMBSSettings>)other objectForSetting:3];
-        if (reasons) {
+        if ([reasons respondsToSelector:@selector(intValue)]) {
             analysis.reasonsKnown = YES;
             analysis.deactivationReasons = [reasons intValue];
         }

@@ -8,6 +8,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 FOUNDATION_EXPORT BOOL IMAudioSessionIsActive(void);
+FOUNDATION_EXPORT void IMAudioSessionDidSetActive(BOOL active);
 
 @interface IMAudioKeepAlive : NSObject
 @property (nonatomic, readonly) BOOL running;

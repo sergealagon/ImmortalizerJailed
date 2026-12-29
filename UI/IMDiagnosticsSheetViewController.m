@@ -9,6 +9,7 @@
 #import "IMLog.h"
 #import "IMUI.h"
 #import "Compat.h"
+#import "IMStrings.h"
 #import "IMAudioKeepAlive.h"
 #import <AVFoundation/AVFoundation.h>
 
@@ -22,14 +23,14 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
 
-    self.title = @"Diagnostics";
+    self.title = IMLocalized(@"Diagnostics");
     self.tableView.backgroundColor = UIColor.systemGroupedBackgroundColor;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 44;
 
     UIBarButtonItem *share = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAction target:self action:@selector(shareTapped)];
-    UIBarButtonItem *copy = [[UIBarButtonItem alloc] initWithTitle:@"Copy" style:UIBarButtonItemStylePlain target:self action:@selector(copyTapped)];
-    UIBarButtonItem *clear = [[UIBarButtonItem alloc] initWithTitle:@"Clear" style:UIBarButtonItemStylePlain target:self action:@selector(clearTapped)];
+    UIBarButtonItem *copy = [[UIBarButtonItem alloc] initWithTitle:IMLocalized(@"Copy") style:UIBarButtonItemStylePlain target:self action:@selector(copyTapped)];
+    UIBarButtonItem *clear = [[UIBarButtonItem alloc] initWithTitle:IMLocalized(@"Clear") style:UIBarButtonItemStylePlain target:self action:@selector(clearTapped)];
     clear.tintColor = IMTheme.danger;
     self.navigationItem.rightBarButtonItems = @[share, copy, clear];
 
@@ -39,6 +40,19 @@
                                                                                               action:@selector(doneTapped)];
     }
 
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(languageChanged:) name:IMLanguageDidChangeNotification object:nil];
+    [self rebuild];
+}
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self languageChanged:nil];
+}
+- (void)languageChanged:(NSNotification *)note {
+    self.title = IMLocalized(@"Diagnostics");
+    self.view.semanticContentAttribute = IMIsRightToLeft() ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+    self.navigationItem.rightBarButtonItems[1].title = IMLocalized(@"Copy");
+    self.navigationItem.rightBarButtonItems[2].title = IMLocalized(@"Clear");
     [self rebuild];
 }
 
@@ -98,7 +112,6 @@
         @{@"key": @"PiP running", @"value": state.pictureInPictureRunning ? @"Yes" : @"No"},
         @{@"key": @"PiP possible", @"value": state.pictureInPicturePossible ? @"Yes" : @"No"},
         @{@"key": @"Location running", @"value": state.locationRunning ? @"Yes" : @"No"},
-        @{@"key": @"Bluetooth running", @"value": state.bluetoothRunning ? @"Yes" : @"No"},
         @{@"key": @"Background task", @"value": state.backgroundTaskRunning ? @"Active" : @"Inactive"},
         @{@"key": @"Last error", @"value": state.lastError ?: @"None"},
     ];
@@ -125,7 +138,7 @@
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return self.sectionTitles[section];
+    return IMLocalized(self.sectionTitles[section]);
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -139,8 +152,8 @@
         cell.backgroundColor = IMTheme.cardBackground;
     }
 
-    cell.textLabel.text = row[@"key"];
-    cell.detailTextLabel.text = row[@"value"];
+    cell.textLabel.text = isLog ? row[@"key"] : IMLocalized(row[@"key"]);
+    cell.detailTextLabel.text = IMLocalized(row[@"value"]);
     cell.detailTextLabel.numberOfLines = 0;
     cell.textLabel.adjustsFontForContentSizeCategory = YES;
     cell.detailTextLabel.adjustsFontForContentSizeCategory = YES;
@@ -183,10 +196,10 @@
           state.enabled, state.suppressLifecycle,
           [state strategyName:state.preferredStrategy],
           [state strategyName:state.activeStrategy]);
-    IMLog(@"background=%d inactive=%d modes=%@ audio=%d location=%d bluetooth=%d pip=%d",
+    IMLog(@"background=%d inactive=%d modes=%@ audio=%d location=%d pip=%d",
           state.physicalBackground, state.appInactive,
           [state backgroundModesDescription], state.hasAudioMode,
-          state.hasLocationMode, state.hasBluetoothMode, state.pipAvailable);
+          state.hasLocationMode, state.pipAvailable);
     IMLog(@"hooks scene=%d lifecycle=%d pause=%d notifications=%d",
           state.sceneHookInstalled, state.lifecycleHookInstalled,
           state.pauseShieldInstalled, state.notificationHookInstalled);
@@ -223,10 +236,10 @@
 
 - (void)copyTapped {
     UIPasteboard.generalPasteboard.string = [self reportText];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Copied"
-                                                                   message:@"Diagnostics copied to the clipboard."
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:IMLocalized(@"Copied")
+                                                                   message:IMLocalized(@"Diagnostics copied to the clipboard.")
                                                             preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:IMLocalized(@"OK") style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 

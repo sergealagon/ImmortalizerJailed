@@ -23,17 +23,14 @@ BOOL IMReplaceInstanceMethod(Class cls, SEL sel, IMP imp, IMP *original) {
     Method method = class_getInstanceMethod(cls, sel);
     if (!method) return NO;
     if (original) *original = method_getImplementation(method);
-    method_setImplementation(method, imp);
+    if (!class_addMethod(cls, sel, imp, method_getTypeEncoding(method))) {
+        method_setImplementation(class_getInstanceMethod(cls, sel), imp);
+    }
     return YES;
 }
 
 BOOL IMReplaceClassMethod(Class cls, SEL sel, IMP imp, IMP *original) {
-    if (!cls || !sel || !imp) return NO;
-    Method method = class_getClassMethod(cls, sel);
-    if (!method) return NO;
-    if (original) *original = method_getImplementation(method);
-    method_setImplementation(method, imp);
-    return YES;
+    return cls ? IMReplaceInstanceMethod(object_getClass(cls), sel, imp, original) : NO;
 }
 
 NSString *IMImagePathForAddress(void *address) {
